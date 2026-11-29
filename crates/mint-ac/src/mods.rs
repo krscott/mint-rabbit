@@ -583,12 +583,8 @@ fn c_value(c: &str) -> Value {
         return n.into();
     }
     // A float has a point or an exponent; digits alone are an integer.
-    let decimal = c
-        .bytes()
-        .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b))
-        && c.contains(['.', 'e', 'E']);
     match c.parse::<f64>() {
-        Ok(x) if decimal && x.is_finite() => x.into(),
+        Ok(x) if x.is_finite() && c.contains(['.', 'e', 'E']) => x.into(),
         _ => Value::String(c.to_owned()),
     }
 }

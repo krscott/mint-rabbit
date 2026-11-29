@@ -268,7 +268,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn game_text_pads_and_refuses_what_the_game_shows_otherwise() {
+    fn game_text_refuses_what_the_game_shows_otherwise() {
         let name = GameText::<8>::new("name", "Wolfcat").unwrap();
         assert_eq!(name.as_str(), "Wolfcat");
         assert!(GameText::<8>::new("name", "Wolfcat!").is_ok());
