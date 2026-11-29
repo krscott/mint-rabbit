@@ -636,7 +636,7 @@ fn new_villager_exports_as_a_mod() {
     write_file(
         dir.path(),
         "elsewhere/other/villager.json",
-        "{ \"slot\": 3 }",
+        "{ \"slot\": 3, \"name\": \"Other\" }",
     );
     std::os::unix::fs::symlink(
         dir.path().join("elsewhere/other"),
@@ -648,7 +648,7 @@ fn new_villager_exports_as_a_mod() {
         Err(WriteError::SlotTaken { slot: 3, by }) if by == "other"
     ));
     std::fs::remove_file(dir.path().join("mods/other")).unwrap();
-    // So is exporting while another mod's villager file is unreadable, since
+    // So is exporting while another mod's villager file isn't valid, since
     // the slot it takes is unknown.
     write_file(dir.path(), "mods/broken/villager.json", "{ \"slot\": ");
     assert!(matches!(
@@ -666,7 +666,11 @@ fn new_villager_exports_as_a_mod() {
     ));
     std::fs::remove_file(&written).unwrap();
     std::fs::rename(&kept, &written).unwrap();
-    std::fs::write(written.join("villager.json"), "{ \"slot\": 3 }").unwrap();
+    std::fs::write(
+        written.join("villager.json"),
+        "{ \"slot\": 3, \"name\": \"Wolfcat\" }",
+    )
+    .unwrap();
     assert!(matches!(
         decomp.write_mod(&export),
         Err(WriteError::NotOurMod(path)) if path == written

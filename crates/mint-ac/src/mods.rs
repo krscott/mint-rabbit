@@ -506,7 +506,6 @@ struct ModVillager {
     #[serde(default)]
     comment: String,
     slot: u8,
-    #[serde(default)]
     name: String,
 }
 
@@ -579,12 +578,15 @@ struct TexData {
 /// A field of a decomp table row as `villager.json` gives it: a number, if
 /// the C is one, else the C.
 fn c_value(c: &str) -> Value {
-    if let Ok(n) = c.parse::<i64>() {
+    // Only where it reads back the same: C reads `010` as 8.
+    if let Some(n) = c.parse::<i64>().ok().filter(|n| n.to_string() == c) {
         return n.into();
     }
+    // A float has a point or an exponent; digits alone are an integer.
     let decimal = c
         .bytes()
-        .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
+        .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b))
+        && c.contains(['.', 'e', 'E']);
     match c.parse::<f64>() {
         Ok(x) if decimal && x.is_finite() => x.into(),
         _ => Value::String(c.to_owned()),
@@ -612,7 +614,7 @@ mod tests {
         assert_eq!(c_value("19"), Value::from(19));
         assert_eq!(c_value("-1"), Value::from(-1));
         assert_eq!(c_value("0.009"), Value::from(0.009));
-        for c in ["ITM_CLOTH026", "0x0226", "0.01f", "inf"] {
+        for c in ["ITM_CLOTH026", "0x0226", "010", "0.01f", "inf"] {
             assert_eq!(c_value(c), Value::from(c));
         }
         let fields = ["1".to_owned(), "A".to_owned()];
