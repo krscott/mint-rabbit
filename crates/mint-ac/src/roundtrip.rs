@@ -485,7 +485,7 @@ fn synthetic_decomp(project: &Project) -> (tempfile::TempDir, Decomp) {
         dir.path(),
         "src/game/m_name_table.c",
         &format!(
-            "#include \"m_name_table.h\"\n\ns16 props_profile_table[] = {{ 0 }};\n\nu8 npc_looks_table[ALL_NPC_NUM] = {{\n    mNpc_LOOKS_GRIM_MAN,\n{}}};\n\nstatic int f(void) {{ return 0; }}\n",
+            "#include \"m_name_table.h\"\n\ns16 props_profile_table[] = {{ 0 }};\n\nu8 npc_looks_table[] = {{\n    mNpc_LOOKS_GRIM_MAN,\n{}}};\n\nstatic int f(void) {{ return 0; }}\n",
             mods("LOOKS")
         ),
     );
@@ -525,6 +525,13 @@ fn new_villager_exports_as_a_mod() {
     ));
     write_file(dir.path(), "tools/mods.py", "");
     write_file(dir.path(), "mods/README.md", "# Mods\n");
+    // PAL builds leave mods out.
+    std::fs::create_dir_all(dir.path().join("build/GAFP01_00_en/include/assets/npc")).unwrap();
+    let pal = Decomp::open(dir.path(), "GAFP01_00_en");
+    assert!(matches!(
+        pal.map(|d| d.check_builds_mods()),
+        Ok(Err(WriteError::NoModsForVersion(v))) if v == "GAFP01_00_en"
+    ));
     let export = decomp.export_mod(&p).unwrap();
     assert_eq!(export.model(), "t_1");
     let file = |e: &crate::ModExport, name: &str| {

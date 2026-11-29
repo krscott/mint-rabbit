@@ -380,7 +380,7 @@ fn main() {
     );
     save(
         "src/game/m_name_table.c",
-        "u8 npc_looks_table[ALL_NPC_NUM] = { mNpc_LOOKS_BOY };\n",
+        "u8 npc_looks_table[] = { mNpc_LOOKS_BOY };\n",
     );
     save(
         "tools/mods.py",

@@ -62,11 +62,16 @@ impl Decomp {
         self.root().join(MODS_DIR).join(name.as_str())
     }
 
-    /// A hidden folder beside mod `name`'s, which the build skips: `new` for
-    /// an export being written, `old` for the earlier export while the new
-    /// one is swapped in.
-    fn hidden_mod_dir(&self, name: &crate::ModName, suffix: &str) -> PathBuf {
-        self.root().join(MODS_DIR).join(format!(".{name}.{suffix}"))
+    /// The hidden folder, which the build skips, that an export of mod
+    /// `name` is written into before it replaces the mod's folder.
+    fn new_mod_dir(&self, name: &crate::ModName) -> PathBuf {
+        self.root().join(MODS_DIR).join(format!(".{name}.new"))
+    }
+
+    /// The hidden folder, which the build skips, that holds mod `name`'s
+    /// earlier export while a new one replaces it.
+    fn old_mod_dir(&self, name: &crate::ModName) -> PathBuf {
+        self.root().join(MODS_DIR).join(format!(".{name}.old"))
     }
 
     /// Exports `project`, a new villager, as a mod. The villager takes its
@@ -80,6 +85,14 @@ impl Decomp {
         self.check_builds_mods()?;
         let imported = crate::imported_from(project)?;
         let base = self.new_villager_base(imported.texture_set)?;
+        // The draw row pairs the base's banks with the project's model.
+        if base.model != imported.model {
+            return Err(WriteError::OtherModel {
+                texture_set: base.texture_set,
+                actual: base.model,
+                expected: imported.model.to_owned(),
+            });
+        }
         let symbols = villager.mod_name.symbol_stem();
         let base_project = self.import(&base)?;
         let own_model = project.model() != base_project.model()
@@ -297,6 +310,9 @@ impl Decomp {
         let Some(dir) = self.earlier_export(&export.villager.mod_name) else {
             return Ok(None);
         };
+        if !dir.is_dir() {
+            return Err(WriteError::NotOurMod(dir));
+        }
         let file = dir.join(VILLAGER_FILE);
         let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,
@@ -313,7 +329,7 @@ impl Decomp {
     /// the one an interrupted export set aside.
     fn earlier_export(&self, name: &crate::ModName) -> Option<PathBuf> {
         let dir = self.mod_dir(name);
-        let aside = self.hidden_mod_dir(name, "old");
+        let aside = self.old_mod_dir(name);
         if std::fs::symlink_metadata(&dir).is_ok() {
             Some(dir)
         } else {
@@ -327,10 +343,7 @@ impl Decomp {
         let replaces = self.check_mod(export)?.is_some();
         let dir = self.mod_dir(&export.villager.mod_name);
         let name = &export.villager.mod_name;
-        let (new, old) = (
-            self.hidden_mod_dir(name, "new"),
-            self.hidden_mod_dir(name, "old"),
-        );
+        let (new, old) = (self.new_mod_dir(name), self.old_mod_dir(name));
         let io = |path: &Path| {
             let path = path.to_owned();
             move |e| WriteError::Io(path, e)

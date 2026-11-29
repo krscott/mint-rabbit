@@ -1045,27 +1045,25 @@ impl App {
     /// Whether the open project can export now, or why not; `None` with no
     /// project open.
     fn export_ready(&mut self) -> Option<Ready> {
-        // The picker holds the open decomp.
-        let has_decomp = self.picker.is_some();
+        // The open decomp, or its files, can change without an edit, and
+        // checking costs only a file stat, so this isn't cached with the
+        // project's check.
+        let builds_mods = self.decomp().map(Decomp::check_builds_mods);
         let doc = self.doc.as_mut()?;
-        if !has_decomp {
+        let Some(builds_mods) = builds_mods else {
             return Some(Ready::Nothing(
                 "Open the decomp this project came from".into(),
             ));
-        }
+        };
         let generation = doc.editor.generation();
         if doc.check.as_ref().is_none_or(|(g, _)| *g != generation) {
             doc.check = Some((generation, Ready::of(doc.editor.project())));
         }
         let ready = doc.check.as_ref().map(|(_, ready)| ready.clone())?;
-        // Whether the decomp builds mods can change with the decomp open,
-        // and costs a file check, so it isn't cached with the project's.
-        Some(
-            match (ready, self.decomp().map(Decomp::check_builds_mods)) {
-                (Ready::Mod(Ok(())), Some(Err(e))) => Ready::Mod(Err(e.to_string())),
-                (ready, _) => ready,
-            },
-        )
+        Some(match (ready, builds_mods) {
+            (Ready::Mod(Ok(())), Err(e)) => Ready::Mod(Err(e.to_string())),
+            (ready, _) => ready,
+        })
     }
 
     /// The painted variant shown and what is picked in it, for a control to
@@ -1305,9 +1303,8 @@ impl App {
         let problem = match (&new, self.picker.is_some(), ready) {
             (None, _, _) => Some("No project is open".to_owned()),
             (Some(_), false, _) => Some("Open the decomp this project came from".to_owned()),
-            (Some(Err(e)), true, _) => Some(e.to_string()),
-            (Some(Ok(_)), true, Some(Ready::Mod(Err(e)))) => Some(e),
-            (Some(Ok(_)), true, _) => None,
+            (Some(_), true, Some(Ready::Mod(Err(e)))) => Some(e),
+            (Some(_), true, _) => None,
         };
         // Saved options, valid or not, make the project a new villager.
         let has_villager = self.doc.as_ref().is_some_and(|d| {
