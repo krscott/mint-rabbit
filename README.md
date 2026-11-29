@@ -126,10 +126,11 @@ have, with its own name, catchphrase, personality, and villager slot (0 to 16,
 which fixes its ID in saves). It keeps the imported villager's clothes,
 umbrella, house, and voice. File > Export mod then writes it to the decomp's
 `mods/<name>/`, drawn on its own copy of the model if its geometry was edited,
-and on the imported villager's model if not. Registering mods needs a decomp
-with a mod loader, such as [this fork's](https://github.com/krscott/ac-decomp)
-(see its `mods/README.md`); a modded build
-(`python configure.py --non-matching && ninja`) then includes every mod there.
+and on the imported villager's model if not. Exporting a mod needs a decomp
+with a mod loader (`tools/mods.py`), such as
+[this fork's](https://github.com/krscott/ac-decomp) (see its `mods/README.md`);
+a modded build (`python configure.py --non-matching && ninja`, not PAL) then
+includes every mod there.
 
 To try the app without a disc, `just demo` writes a generated villager to a
 decomp-shaped directory and opens it.

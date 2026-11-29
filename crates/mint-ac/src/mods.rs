@@ -73,9 +73,13 @@ impl Decomp {
         if !self.root().join(LOADER_FILE).is_file() {
             return Err(WriteError::NoModLoader(self.root().to_owned()));
         }
+        // PAL builds list their own sources, which leave mods out.
+        if self.version().starts_with("GAFP01_00") {
+            return Err(WriteError::NoModsForVersion(self.version().to_owned()));
+        }
         let imported = crate::imported_from(project)?;
         let base = self.new_villager_base(imported.texture_set)?;
-        let symbols = villager.mod_name.symbol_prefix();
+        let symbols = villager.mod_name.symbol_stem();
         let base_project = self.import(&base)?;
         let own_model = project.model() != base_project.model()
             || project.materials() != base_project.materials();
@@ -254,9 +258,8 @@ impl Decomp {
         for entry in entries {
             let entry = entry.map_err(|e| WriteError::Io(mods.clone(), e))?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            // The build skips files and hidden folders, such as one being
-            // written.
-            // Following links, as the build does.
+            // As the build does: skips files and hidden folders (such as one
+            // being written), and follows links.
             if !entry.path().is_dir() || name.starts_with('.') {
                 continue;
             }
@@ -276,45 +279,47 @@ impl Decomp {
     /// Returns what that export holds, such as "villager Wolfcat in slot 3",
     /// if there is one.
     pub fn check_mod(&self, export: &ModExport) -> Result<Option<String>, WriteError> {
-        let name = &export.villager.mod_name;
-        if let Some((slot, by)) = self
-            .mod_slots()?
-            .into_iter()
-            .find(|(slot, by)| *slot == export.villager.slot && by != name.as_str())
-        {
-            return Err(WriteError::SlotTaken {
-                slot: slot.get(),
-                by,
-            });
+        check_slot(&self.mod_slots()?, &export.villager)?;
+        let Some(dir) = self.earlier_export(&export.villager.mod_name) else {
+            return Ok(None);
+        };
+        let text = std::fs::read_to_string(dir.join(VILLAGER_FILE)).unwrap_or_default();
+        match text.lines().next().and_then(|l| l.strip_prefix(GENERATED)) {
+            Some(rest) => Ok(Some(rest.trim_start_matches(": ").to_owned())),
+            None => Err(WriteError::NotOurMod(dir)),
         }
+    }
+
+    /// The folder holding mod `name`'s earlier export, if any: its own, or
+    /// the one an interrupted export set aside.
+    fn earlier_export(&self, name: &crate::ModName) -> Option<PathBuf> {
         let dir = self.mod_dir(name);
-        match std::fs::read_to_string(dir.join(VILLAGER_FILE)) {
-            Ok(text) => match text.lines().next().and_then(|l| l.strip_prefix(GENERATED)) {
-                Some(rest) => Ok(Some(rest.trim_start_matches(": ").to_owned())),
-                None => Err(WriteError::NotOurMod(dir)),
-            },
-            Err(_) if std::fs::symlink_metadata(&dir).is_ok() => Err(WriteError::NotOurMod(dir)),
-            Err(_) => Ok(None),
+        let aside = set_aside(&dir);
+        if std::fs::symlink_metadata(&dir).is_ok() {
+            Some(dir)
+        } else {
+            aside.is_dir().then_some(aside)
         }
     }
 
     /// Writes `export` into `mods/`, after [`Self::check_mod`], replacing an
     /// earlier export of the mod as a whole. Returns the mod's folder.
     pub fn write_mod(&self, export: &ModExport) -> Result<PathBuf, WriteError> {
+        let replaces = self.check_mod(export)?.is_some();
         let dir = self.mod_dir(&export.villager.mod_name);
-        let parent = dir.parent().expect("a mod's folder is in mods/");
-        let hidden = |suffix: &str| parent.join(format!(".{}.{suffix}", export.villager.mod_name));
-        let (new, old) = (hidden("new"), hidden("old"));
+        let (new, old) = (
+            dir.with_file_name(format!(".{}.new", export.villager.mod_name)),
+            set_aside(&dir),
+        );
         let io = |path: &Path| {
             let path = path.to_owned();
             move |e| WriteError::Io(path, e)
         };
         // An export interrupted between its renames left the earlier one
-        // aside; put it back first, so it is never the only copy deleted.
+        // aside; put it back, so it is never the only copy deleted.
         if std::fs::symlink_metadata(&dir).is_err() && old.is_dir() {
             std::fs::rename(&old, &dir).map_err(io(&old))?;
         }
-        let replaces = self.check_mod(export)?.is_some();
         for leftover in [&new, &old] {
             if leftover.exists() {
                 std::fs::remove_dir_all(leftover).map_err(io(leftover))?;
@@ -333,6 +338,34 @@ impl Decomp {
             std::fs::remove_dir_all(&old).map_err(io(&old))?;
         }
         Ok(dir)
+    }
+}
+
+/// Where an export sets mod folder `dir`'s earlier export aside while
+/// swapping in the new one. The build skips hidden folders.
+fn set_aside(dir: &Path) -> PathBuf {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    dir.with_file_name(format!(".{name}.old"))
+}
+
+/// Checks that no other mod in `slots` (as [`Decomp::mod_slots`] lists them)
+/// takes `villager`'s slot.
+pub fn check_slot(
+    slots: &[(VillagerSlot, String)],
+    villager: &NewVillager,
+) -> Result<(), WriteError> {
+    match slots
+        .iter()
+        .find(|(slot, by)| *slot == villager.slot && by != villager.mod_name.as_str())
+    {
+        Some((slot, by)) => Err(WriteError::SlotTaken {
+            slot: slot.get(),
+            by: by.clone(),
+        }),
+        None => Ok(()),
     }
 }
 

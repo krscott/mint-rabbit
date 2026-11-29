@@ -264,8 +264,9 @@ enum Ready {
     TextureSet(String),
     /// Nothing, for this reason.
     Nothing(String),
-    /// A new villager's mod, rather than the decomp's own sources.
-    Mod,
+    /// A new villager's mod, rather than the decomp's own sources, or why
+    /// it can't export.
+    Mod(Option<String>),
 }
 
 /// Why a new villager's project doesn't replace the decomp's sources.
@@ -276,12 +277,15 @@ impl Ready {
         match mint_ac::NewVillager::of(project) {
             Ok(None) => {}
             Ok(Some(v)) => {
-                // Whether it reuses its base villager's model takes the decomp
-                // to tell, but its textures must export either way.
-                return match mint_ac::export_textures(project, &v.mod_name.symbol_prefix()) {
-                    Ok(_) => Self::Mod,
-                    Err(e) => Self::Nothing(e.to_string()),
-                };
+                // The export of a model of its own, which covers its
+                // textures; whether it reuses its base villager's model
+                // instead takes the decomp to tell.
+                let stem = v.mod_name.symbol_stem();
+                return Self::Mod(
+                    mint_ac::export(project, &stem, &stem)
+                        .err()
+                        .map(|e| e.to_string()),
+                );
             }
             Err(e) => return Self::Nothing(e.to_string()),
         }
@@ -301,7 +305,7 @@ impl Ready {
         match self {
             Self::All | Self::TextureSet(_) => None,
             Self::Nothing(e) => Some(e),
-            Self::Mod => Some(MAKES_NEW_VILLAGER),
+            Self::Mod(_) => Some(MAKES_NEW_VILLAGER),
         }
     }
 
@@ -310,7 +314,7 @@ impl Ready {
         match self {
             Self::All => None,
             Self::TextureSet(e) | Self::Nothing(e) => Some(e),
-            Self::Mod => Some(MAKES_NEW_VILLAGER),
+            Self::Mod(_) => Some(MAKES_NEW_VILLAGER),
         }
     }
 }
@@ -375,14 +379,8 @@ impl VillagerForm {
                 .map_err(|e| e.to_string())?,
             personality: self.personality,
         };
-        match self
-            .taken
-            .iter()
-            .find(|(slot, by)| *slot == villager.slot && *by != villager.mod_name.as_str())
-        {
-            Some((slot, by)) => Err(format!("Mod {by} already takes slot {}", slot.get())),
-            None => Ok(villager),
-        }
+        mint_ac::check_slot(&self.taken, &villager).map_err(|e| e.to_string())?;
+        Ok(villager)
     }
 }
 
@@ -1291,16 +1289,26 @@ impl App {
 
     /// The File menu's commands for a new villager.
     fn villager_items(&mut self, ui: &mut egui::Ui) {
+        let ready = self.export_ready();
         let new = self
             .doc
             .as_ref()
             .map(|d| mint_ac::NewVillager::of(d.editor.project()));
-        let problem = match (&new, self.picker.is_some()) {
-            (None, _) => Some("No project is open".to_owned()),
-            (Some(_), false) => Some("Open the decomp this project came from".to_owned()),
-            (Some(Err(e)), true) => Some(e.to_string()),
-            (Some(Ok(_)), true) => None,
+        let problem = match (&new, self.picker.is_some(), ready) {
+            (None, _, _) => Some("No project is open".to_owned()),
+            (Some(_), false, _) => Some("Open the decomp this project came from".to_owned()),
+            (Some(Err(e)), true, _) => Some(e.to_string()),
+            (Some(Ok(_)), true, Some(Ready::Mod(Some(e)))) => Some(e),
+            (Some(Ok(_)), true, _) => None,
         };
+        // Saved options, valid or not, make the project a new villager.
+        let has_villager = self.doc.as_ref().is_some_and(|d| {
+            d.editor
+                .project()
+                .target()
+                .options
+                .contains_key(mint_ac::OPTION_MOD)
+        });
         let villager = new.and_then(Result::ok).flatten();
         if let Some(v) = &villager
             && ui
@@ -1317,7 +1325,7 @@ impl App {
         {
             self.export_mod();
         }
-        let text = if villager.is_some() {
+        let text = if has_villager {
             "Edit new villager…"
         } else {
             "Make a new villager…"
@@ -1470,10 +1478,11 @@ impl App {
                         ui.label("Ready to export");
                         None
                     }
-                    Some(Ready::Mod) => {
+                    Some(Ready::Mod(None)) => {
                         ui.label("Ready to export the mod");
                         None
                     }
+                    Some(Ready::Mod(Some(e))) => Some(format!("Can't export the mod: {e}")),
                     Some(Ready::TextureSet(e)) => Some(format!("Can't export the model: {e}")),
                     Some(Ready::Nothing(e)) => Some(format!("Can't export: {e}")),
                 };
@@ -2474,7 +2483,7 @@ impl App {
                     ui,
                     "Mod name",
                     &mut form.mod_name,
-                    "The mod's folder in the decomp's mods/, and the prefix of its C names",
+                    "The mod's folder in the decomp's mods/, which its C names are made from",
                 );
                 field(
                     ui,
@@ -2512,8 +2521,9 @@ impl App {
                     Err(e) => match e {},
                 }
             }
-            (Some(_), _) => {}
-            (None, _) => self.dialog = Some(Dialog::Villager(form)),
+            (Some(false), _) => {}
+            // Edits this frame made the form invalid: show why.
+            (Some(true), Err(_)) | (None, _) => self.dialog = Some(Dialog::Villager(form)),
         }
     }
 

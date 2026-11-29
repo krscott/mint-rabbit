@@ -575,6 +575,7 @@ fn new_villager_exports_as_a_mod() {
     // before replacing it.
     let aside = dir.path().join("mods/.wolfcat.old");
     std::fs::rename(&written, &aside).unwrap();
+    assert!(decomp.check_mod(&export).unwrap().is_some());
     decomp.write_mod(&export).unwrap();
     assert!(written.join("villager.inc").is_file() && !aside.exists());
 

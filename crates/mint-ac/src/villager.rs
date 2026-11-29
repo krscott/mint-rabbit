@@ -70,7 +70,7 @@ impl ModName {
     /// `cKF_bs_r_mod_<name>` and palette `mod_<name>_pal`. No symbol of the
     /// game's has it.
     #[must_use]
-    pub fn symbol_prefix(&self) -> String {
+    pub fn symbol_stem(&self) -> String {
         format!("mod_{}", self.0)
     }
 }

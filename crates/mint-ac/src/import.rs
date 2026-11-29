@@ -137,6 +137,8 @@ pub enum WriteError {
     SlotTaken { slot: u8, by: String },
     #[error("{0} has no mod loader (tools/mods.py) to build mods; use a decomp that has one")]
     NoModLoader(PathBuf),
+    #[error("{0} builds don't include mods; use another game version, such as GAFE01_00")]
+    NoModsForVersion(String),
     #[error(
         "{0} wasn't written by mint-rabbit, so exporting won't replace it; choose another mod name"
     )]
@@ -259,6 +261,12 @@ impl Decomp {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The game version the checkout is built for, such as `GAFE01_00`.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        &self.version
     }
 
     fn build_include(&self) -> PathBuf {
