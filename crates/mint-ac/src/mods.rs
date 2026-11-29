@@ -62,6 +62,13 @@ impl Decomp {
         self.root().join(MODS_DIR).join(name.as_str())
     }
 
+    /// A hidden folder beside mod `name`'s, which the build skips: `new` for
+    /// an export being written, `old` for the earlier export while the new
+    /// one is swapped in.
+    fn hidden_mod_dir(&self, name: &crate::ModName, suffix: &str) -> PathBuf {
+        self.root().join(MODS_DIR).join(format!(".{name}.{suffix}"))
+    }
+
     /// Exports `project`, a new villager, as a mod. The villager takes its
     /// clothes, umbrella, house, draw settings, and how it joins a town from
     /// its base villager, the one the project was imported from, except that
@@ -70,13 +77,7 @@ impl Decomp {
     /// geometry differs.
     pub fn export_mod(&self, project: &Project) -> Result<ModExport, WriteError> {
         let villager = NewVillager::of(project)?.ok_or(WriteError::NotNewVillager)?;
-        if !self.root().join(LOADER_FILE).is_file() {
-            return Err(WriteError::NoModLoader(self.root().to_owned()));
-        }
-        // PAL builds list their own sources, which leave mods out.
-        if self.version().starts_with("GAFP01_00") {
-            return Err(WriteError::NoModsForVersion(self.version().to_owned()));
-        }
+        self.check_builds_mods()?;
         let imported = crate::imported_from(project)?;
         let base = self.new_villager_base(imported.texture_set)?;
         let symbols = villager.mod_name.symbol_stem();
@@ -116,6 +117,19 @@ impl Decomp {
             model: textures.model().to_owned(),
             files,
         })
+    }
+
+    /// Checks that the checkout's builds include mods: it has the mod loader,
+    /// and isn't for PAL, whose builds list their own sources, which leave
+    /// mods out.
+    pub fn check_builds_mods(&self) -> Result<(), WriteError> {
+        if !self.root().join(LOADER_FILE).is_file() {
+            return Err(WriteError::NoModLoader(self.root().to_owned()));
+        }
+        if self.version().starts_with("GAFP01_00") {
+            return Err(WriteError::NoModsForVersion(self.version().to_owned()));
+        }
+        Ok(())
     }
 
     /// The villager table entry of texture set `texture_set`, which must be a
@@ -283,7 +297,12 @@ impl Decomp {
         let Some(dir) = self.earlier_export(&export.villager.mod_name) else {
             return Ok(None);
         };
-        let text = std::fs::read_to_string(dir.join(VILLAGER_FILE)).unwrap_or_default();
+        let file = dir.join(VILLAGER_FILE);
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(WriteError::Io(file, e)),
+        };
         match text.lines().next().and_then(|l| l.strip_prefix(GENERATED)) {
             Some(rest) => Ok(Some(rest.trim_start_matches(": ").to_owned())),
             None => Err(WriteError::NotOurMod(dir)),
@@ -294,7 +313,7 @@ impl Decomp {
     /// the one an interrupted export set aside.
     fn earlier_export(&self, name: &crate::ModName) -> Option<PathBuf> {
         let dir = self.mod_dir(name);
-        let aside = set_aside(&dir);
+        let aside = self.hidden_mod_dir(name, "old");
         if std::fs::symlink_metadata(&dir).is_ok() {
             Some(dir)
         } else {
@@ -307,9 +326,10 @@ impl Decomp {
     pub fn write_mod(&self, export: &ModExport) -> Result<PathBuf, WriteError> {
         let replaces = self.check_mod(export)?.is_some();
         let dir = self.mod_dir(&export.villager.mod_name);
+        let name = &export.villager.mod_name;
         let (new, old) = (
-            dir.with_file_name(format!(".{}.new", export.villager.mod_name)),
-            set_aside(&dir),
+            self.hidden_mod_dir(name, "new"),
+            self.hidden_mod_dir(name, "old"),
         );
         let io = |path: &Path| {
             let path = path.to_owned();
@@ -339,16 +359,6 @@ impl Decomp {
         }
         Ok(dir)
     }
-}
-
-/// Where an export sets mod folder `dir`'s earlier export aside while
-/// swapping in the new one. The build skips hidden folders.
-fn set_aside(dir: &Path) -> PathBuf {
-    let name = dir
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    dir.with_file_name(format!(".{name}.old"))
 }
 
 /// Checks that no other mod in `slots` (as [`Decomp::mod_slots`] lists them)

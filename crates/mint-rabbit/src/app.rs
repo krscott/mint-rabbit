@@ -266,7 +266,7 @@ enum Ready {
     Nothing(String),
     /// A new villager's mod, rather than the decomp's own sources, or why
     /// it can't export.
-    Mod(Option<String>),
+    Mod(Result<(), String>),
 }
 
 /// Why a new villager's project doesn't replace the decomp's sources.
@@ -283,8 +283,8 @@ impl Ready {
                 let stem = v.mod_name.symbol_stem();
                 return Self::Mod(
                     mint_ac::export(project, &stem, &stem)
-                        .err()
-                        .map(|e| e.to_string()),
+                        .map(drop)
+                        .map_err(|e| e.to_string()),
                 );
             }
             Err(e) => return Self::Nothing(e.to_string()),
@@ -1057,7 +1057,15 @@ impl App {
         if doc.check.as_ref().is_none_or(|(g, _)| *g != generation) {
             doc.check = Some((generation, Ready::of(doc.editor.project())));
         }
-        doc.check.as_ref().map(|(_, ready)| ready.clone())
+        let ready = doc.check.as_ref().map(|(_, ready)| ready.clone())?;
+        // Whether the decomp builds mods can change with the decomp open,
+        // and costs a file check, so it isn't cached with the project's.
+        Some(
+            match (ready, self.decomp().map(Decomp::check_builds_mods)) {
+                (Ready::Mod(Ok(())), Some(Err(e))) => Ready::Mod(Err(e.to_string())),
+                (ready, _) => ready,
+            },
+        )
     }
 
     /// The painted variant shown and what is picked in it, for a control to
@@ -1298,7 +1306,7 @@ impl App {
             (None, _, _) => Some("No project is open".to_owned()),
             (Some(_), false, _) => Some("Open the decomp this project came from".to_owned()),
             (Some(Err(e)), true, _) => Some(e.to_string()),
-            (Some(Ok(_)), true, Some(Ready::Mod(Some(e)))) => Some(e),
+            (Some(Ok(_)), true, Some(Ready::Mod(Err(e)))) => Some(e),
             (Some(Ok(_)), true, _) => None,
         };
         // Saved options, valid or not, make the project a new villager.
@@ -1478,11 +1486,11 @@ impl App {
                         ui.label("Ready to export");
                         None
                     }
-                    Some(Ready::Mod(None)) => {
+                    Some(Ready::Mod(Ok(()))) => {
                         ui.label("Ready to export the mod");
                         None
                     }
-                    Some(Ready::Mod(Some(e))) => Some(format!("Can't export the mod: {e}")),
+                    Some(Ready::Mod(Err(e))) => Some(format!("Can't export the mod: {e}")),
                     Some(Ready::TextureSet(e)) => Some(format!("Can't export the model: {e}")),
                     Some(Ready::Nothing(e)) => Some(format!("Can't export: {e}")),
                 };
