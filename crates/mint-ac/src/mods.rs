@@ -310,6 +310,11 @@ impl Decomp {
         let Some(dir) = self.earlier_export(&export.villager.mod_name) else {
             return Ok(None);
         };
+        // Replacing a link would swap it for a folder and leave its target
+        // holding the earlier export.
+        if dir.is_symlink() {
+            return Err(WriteError::ModIsLink(dir));
+        }
         if !dir.is_dir() {
             return Err(WriteError::NotOurMod(dir));
         }

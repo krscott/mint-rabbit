@@ -534,6 +534,15 @@ fn new_villager_exports_as_a_mod() {
     ));
     let export = decomp.export_mod(&p).unwrap();
     assert_eq!(export.model(), "t_1");
+    // The base villager's row must be on the model the project records.
+    let mut elsewhere = p.clone();
+    let mut options = p.target().options.clone();
+    options.insert(crate::OPTION_MODEL.into(), "u_1".into());
+    elsewhere.set_target_options(options);
+    assert!(matches!(
+        decomp.export_mod(&elsewhere),
+        Err(WriteError::OtherModel { .. })
+    ));
     let file = |e: &crate::ModExport, name: &str| {
         crate::mods::files(e)
             .iter()
@@ -623,6 +632,16 @@ fn new_villager_exports_as_a_mod() {
         Err(WriteError::SlotTaken { slot: 3, by }) if by == "other"
     ));
     std::fs::remove_file(dir.path().join("mods/other")).unwrap();
+    // A mod folder that is a link isn't replaced.
+    let kept = dir.path().join("elsewhere/wolfcat");
+    std::fs::rename(&written, &kept).unwrap();
+    std::os::unix::fs::symlink(&kept, &written).unwrap();
+    assert!(matches!(
+        decomp.write_mod(&export),
+        Err(WriteError::ModIsLink(path)) if path == written
+    ));
+    std::fs::remove_file(&written).unwrap();
+    std::fs::rename(&kept, &written).unwrap();
     std::fs::write(written.join("villager.inc"), "// villager slot: 3\n").unwrap();
     assert!(matches!(
         decomp.write_mod(&export),

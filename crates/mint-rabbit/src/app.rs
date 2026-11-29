@@ -1290,21 +1290,19 @@ impl App {
             self.replace_model();
         }
         ui.separator();
-        self.villager_items(ui);
+        self.villager_items(ui, &ready);
     }
 
     /// The File menu's commands for a new villager.
-    fn villager_items(&mut self, ui: &mut egui::Ui) {
-        let ready = self.export_ready();
+    /// `ready` is the open project's [`Self::export_ready`].
+    fn villager_items(&mut self, ui: &mut egui::Ui, ready: &Ready) {
         let new = self
             .doc
             .as_ref()
             .map(|d| mint_ac::NewVillager::of(d.editor.project()));
-        let problem = match (&new, self.picker.is_some(), ready) {
-            (None, _, _) => Some("No project is open".to_owned()),
-            (Some(_), false, _) => Some("Open the decomp this project came from".to_owned()),
-            (Some(_), true, Some(Ready::Mod(Err(e)))) => Some(e),
-            (Some(_), true, _) => None,
+        let problem = match ready {
+            Ready::Nothing(e) | Ready::Mod(Err(e)) => Some(e.clone()),
+            _ => None,
         };
         // Saved options, valid or not, make the project a new villager.
         let has_villager = self.doc.as_ref().is_some_and(|d| {

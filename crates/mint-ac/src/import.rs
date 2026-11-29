@@ -137,6 +137,10 @@ pub enum WriteError {
     SlotTaken { slot: u8, by: String },
     #[error("{0} has no mod loader (tools/mods.py) to build mods; use a decomp that has one")]
     NoModLoader(PathBuf),
+    #[error(
+        "{0} is a link, which exporting would replace with a folder; remove the link, or choose another mod name"
+    )]
+    ModIsLink(PathBuf),
     #[error("{0} builds don't include mods; use another game version, such as GAFE01_00")]
     NoModsForVersion(String),
     #[error(
