@@ -15,9 +15,9 @@ interior. The project picks a slot that fixes the villager's ID, because save
 files store villagers by ID. Everything else (clothes, house, voice, how it
 joins a town) is read from the base villager's rows at export, rather than
 copied into the project, until the app edits them. A mod carries its own model
-only when its geometry differs from the base model's, and prefixes every
-symbol it defines with `mod_<name>`, so mods never clash with the game, share,
-or depend on one another.
+only when its geometry differs from the base model's, and names every symbol
+it defines after `mod_<name>`, which no symbol of the game's has, so mods never
+clash with the game, share, or depend on one another.
 
 The loader adds the mod villagers' rows inside the game's tables, guarded by
 `#if MOD_VILLAGER_NUM > 0`. mint-rabbit's C reader takes those sections as

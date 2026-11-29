@@ -229,8 +229,9 @@ enum Confirm {
     ReplaceTextureSet(mint_ac::TextureExport, PathBuf),
     /// Overwrite the model's source file in the decomp.
     ReplaceModel(mint_ac::Export, PathBuf),
-    /// Replace an earlier export of a new villager's mod.
-    ReplaceMod(mint_ac::ModExport, PathBuf),
+    /// Replace an earlier export of a new villager's mod, in its folder,
+    /// which holds what the last string says.
+    ReplaceMod(mint_ac::ModExport, PathBuf, String),
     /// Save into a folder that holds another project.
     SaveOver(PathBuf),
     /// Remove a stamp from the library.
@@ -274,7 +275,14 @@ impl Ready {
     fn of(project: &Project) -> Self {
         match mint_ac::NewVillager::of(project) {
             Ok(None) => {}
-            Ok(Some(_)) => return Self::Mod,
+            Ok(Some(v)) => {
+                // Whether it reuses its base villager's model takes the decomp
+                // to tell, but its textures must export either way.
+                return match mint_ac::export_textures(project, &v.mod_name.symbol_prefix()) {
+                    Ok(_) => Self::Mod,
+                    Err(e) => Self::Nothing(e.to_string()),
+                };
+            }
             Err(e) => return Self::Nothing(e.to_string()),
         }
         // The model's export holds the texture set's, so the texture set
@@ -959,19 +967,24 @@ impl App {
         let project = doc.editor.project();
         let form = (|| -> Result<VillagerForm, String> {
             let taken = decomp.mod_slots().map_err(|e| e.to_string())?;
-            if let Some(v) = mint_ac::NewVillager::of(project).map_err(|e| e.to_string())? {
+            let options = &project.target().options;
+            if options.contains_key(mint_ac::OPTION_MOD) {
+                // As the project has them, valid or not, for the dialog to
+                // say what's wrong.
+                let option = |key: &str| options.get(key).cloned().unwrap_or_default();
                 return Ok(VillagerForm {
-                    mod_name: v.mod_name.to_string(),
-                    slot: v.slot.get().to_string(),
-                    name: v.name.as_str().to_owned(),
-                    catchphrase: v.catchphrase.as_str().to_owned(),
-                    personality: v.personality,
+                    mod_name: option(mint_ac::OPTION_MOD),
+                    slot: option(mint_ac::OPTION_SLOT),
+                    name: option(mint_ac::OPTION_NAME),
+                    catchphrase: option(mint_ac::OPTION_CATCHPHRASE),
+                    personality: mint_ac::Personality::parse(&option(mint_ac::OPTION_PERSONALITY))
+                        .unwrap_or(mint_ac::Personality::Normal),
                     taken,
                 });
             }
             let imported = mint_ac::imported_from(project).map_err(|e| e.to_string())?;
             let base = decomp
-                .villager(imported.texture_set)
+                .new_villager_base(imported.texture_set)
                 .map_err(|e| e.to_string())?;
             let personality = decomp.personality(&base).map_err(|e| e.to_string())?;
             let free = (0..mint_ac::VillagerSlot::COUNT)
@@ -1008,16 +1021,25 @@ impl App {
         };
         let result = decomp
             .export_mod(doc.editor.project())
-            .and_then(|e| decomp.check_mod(&e).map(|replaces| (e, replaces)));
+            .and_then(|e| decomp.check_mod(&e).map(|holds| (e, holds)));
         match result {
-            Ok((export, true)) => {
+            Ok((export, Some(holds))) => {
                 let dir = decomp.mod_dir(&export.villager().mod_name);
-                self.ask(Confirm::ReplaceMod(export, dir));
+                self.ask(Confirm::ReplaceMod(export, dir, holds));
             }
-            Ok((export, false)) => {
-                let result = self.decomp().map(|d| d.write_mod(&export));
-                self.wrote_to_decomp(result);
-            }
+            Ok((export, None)) => self.write_mod(&export),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    fn write_mod(&mut self, export: &mint_ac::ModExport) {
+        let Some(decomp) = self.decomp() else { return };
+        match decomp.write_mod(export) {
+            Ok(dir) => self.tell(format!(
+                "Wrote {}, drawn on model {}; build with `python configure.py --non-matching && ninja`",
+                dir.display(),
+                export.model()
+            )),
             Err(e) => self.fail(e.to_string()),
         }
     }
@@ -2158,9 +2180,9 @@ impl App {
                 ),
                 "Replace",
             ),
-            Confirm::ReplaceMod(_, dir) => (
+            Confirm::ReplaceMod(_, dir, holds) => (
                 "Replace mod?",
-                format!("This replaces the earlier export in {}.", dir.display()),
+                format!("{} holds {holds}, which this replaces.", dir.display()),
                 "Replace",
             ),
             Confirm::DeleteStamp(name) => (
@@ -2188,10 +2210,7 @@ impl App {
                 self.wrote_to_decomp(result);
             }
             (Some(true), Confirm::SaveOver(dir)) => self.save_to(dir),
-            (Some(true), Confirm::ReplaceMod(export, _)) => {
-                let result = self.decomp().map(|d| d.write_mod(&export));
-                self.wrote_to_decomp(result);
-            }
+            (Some(true), Confirm::ReplaceMod(export, ..)) => self.write_mod(&export),
             (Some(true), Confirm::DeleteStamp(name)) => match self.library.delete(&name) {
                 Ok(()) => {
                     if self.placing.as_ref().is_some_and(|p| p.name == name) {
@@ -2461,7 +2480,10 @@ impl App {
                     ui,
                     "Villager slot",
                     &mut form.slot,
-                    "0 to 16, which fixes the villager's ID; keep it once a save has met the villager",
+                    &format!(
+                        "0 to {}, which fixes the villager's ID; once a save has met the villager, keep its mod in that slot",
+                        mint_ac::VillagerSlot::COUNT - 1
+                    ),
                 );
             });
             match &parsed {
@@ -2474,7 +2496,8 @@ impl App {
             }
             enter
         });
-        match (choice, parsed) {
+        // The form as the dialog left it, edits this frame included.
+        match (choice, form.parse()) {
             (Some(true), Ok(villager)) => {
                 let Some(doc) = &mut self.doc else { return };
                 let applied = doc.editor.edit(|p| {

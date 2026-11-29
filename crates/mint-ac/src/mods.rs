@@ -12,6 +12,8 @@ use crate::import::{self, ImportError, TableFields, malformed};
 use crate::{Decomp, NewVillager, VillagerRef, VillagerSlot, WriteError};
 
 const MODS_DIR: &str = "mods";
+/// The decomp's mod loader, without which nothing builds a mod.
+const LOADER_FILE: &str = "tools/mods.py";
 const VILLAGER_FILE: &str = "villager.inc";
 const TEXTURE_FILE: &str = "textures.c";
 const MODEL_FILE: &str = "model.c";
@@ -31,9 +33,9 @@ const LOOKS_TABLE: &str = "npc_looks_table";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModExport {
     villager: NewVillager,
-    /// Whether the mod draws the villager on a model of its own, rather
-    /// than its base villager's.
-    own_model: bool,
+    /// The model the villager is drawn on: the mod's own, or its base
+    /// villager's.
+    model: String,
     /// File names and contents.
     files: Vec<(&'static str, String)>,
 }
@@ -44,11 +46,12 @@ impl ModExport {
         &self.villager
     }
 
-    /// Whether the villager is drawn on a model of its own: its geometry
-    /// differs from its base villager's.
+    /// The model the villager is drawn on, such as `mod_wolfcat` for the
+    /// mod's own (when its geometry differs from its base villager's), or
+    /// `cat_1`.
     #[must_use]
-    pub fn own_model(&self) -> bool {
-        self.own_model
+    pub fn model(&self) -> &str {
+        &self.model
     }
 }
 
@@ -67,11 +70,11 @@ impl Decomp {
     /// geometry differs.
     pub fn export_mod(&self, project: &Project) -> Result<ModExport, WriteError> {
         let villager = NewVillager::of(project)?.ok_or(WriteError::NotNewVillager)?;
-        let imported = crate::imported_from(project)?;
-        let base = self.villager(imported.texture_set)?;
-        if !base.is_villager() {
-            return Err(WriteError::BaseNotVillager(base.texture_set));
+        if !self.root().join(LOADER_FILE).is_file() {
+            return Err(WriteError::NoModLoader(self.root().to_owned()));
         }
+        let imported = crate::imported_from(project)?;
+        let base = self.new_villager_base(imported.texture_set)?;
         let symbols = villager.mod_name.symbol_prefix();
         let base_project = self.import(&base)?;
         let own_model = project.model() != base_project.model()
@@ -84,7 +87,15 @@ impl Decomp {
             export.textures
         } else {
             let textures = crate::export_textures(project, &symbols)?;
-            self.check_sizes(&textures, &base)?;
+            let expected = crate::export::texture_sizes(&base_project);
+            if expected != textures.texture_sizes {
+                return Err(WriteError::TextureSizes {
+                    model: base.model,
+                    texture_set: base.texture_set,
+                    expected,
+                    actual: textures.texture_sizes,
+                });
+            }
             textures
         };
         files.push((
@@ -98,9 +109,20 @@ impl Decomp {
         ));
         Ok(ModExport {
             villager,
-            own_model,
+            model: textures.model().to_owned(),
             files,
         })
+    }
+
+    /// The villager table entry of texture set `texture_set`, which must be a
+    /// villager's for a new villager to be based on it.
+    pub fn new_villager_base(&self, texture_set: &str) -> Result<VillagerRef, WriteError> {
+        let base = self.villager(texture_set)?;
+        if base.is_villager() {
+            Ok(base)
+        } else {
+            Err(WriteError::BaseNotVillager(base.texture_set))
+        }
     }
 
     /// Checks that an exported model and textures import again, as the game
@@ -234,11 +256,8 @@ impl Decomp {
             let name = entry.file_name().to_string_lossy().into_owned();
             // The build skips files and hidden folders, such as one being
             // written.
-            let is_dir = entry
-                .file_type()
-                .map_err(|e| WriteError::Io(entry.path(), e))?
-                .is_dir();
-            if !is_dir || name.starts_with('.') {
+            // Following links, as the build does.
+            if !entry.path().is_dir() || name.starts_with('.') {
                 continue;
             }
             let file = entry.path().join(VILLAGER_FILE);
@@ -254,8 +273,9 @@ impl Decomp {
 
     /// Checks that `export` can be written: no other mod takes its slot, and
     /// a folder already at its place is an earlier export by mint-rabbit.
-    /// Returns whether such a folder exists.
-    pub fn check_mod(&self, export: &ModExport) -> Result<bool, WriteError> {
+    /// Returns what that export holds, such as "villager Wolfcat in slot 3",
+    /// if there is one.
+    pub fn check_mod(&self, export: &ModExport) -> Result<Option<String>, WriteError> {
         let name = &export.villager.mod_name;
         if let Some((slot, by)) = self
             .mod_slots()?
@@ -269,17 +289,18 @@ impl Decomp {
         }
         let dir = self.mod_dir(name);
         match std::fs::read_to_string(dir.join(VILLAGER_FILE)) {
-            Ok(text) if text.starts_with(GENERATED) => Ok(true),
-            Ok(_) => Err(WriteError::NotOurMod(dir)),
+            Ok(text) => match text.lines().next().and_then(|l| l.strip_prefix(GENERATED)) {
+                Some(rest) => Ok(Some(rest.trim_start_matches(": ").to_owned())),
+                None => Err(WriteError::NotOurMod(dir)),
+            },
             Err(_) if std::fs::symlink_metadata(&dir).is_ok() => Err(WriteError::NotOurMod(dir)),
-            Err(_) => Ok(false),
+            Err(_) => Ok(None),
         }
     }
 
     /// Writes `export` into `mods/`, after [`Self::check_mod`], replacing an
     /// earlier export of the mod as a whole. Returns the mod's folder.
     pub fn write_mod(&self, export: &ModExport) -> Result<PathBuf, WriteError> {
-        let replaces = self.check_mod(export)?;
         let dir = self.mod_dir(&export.villager.mod_name);
         let parent = dir.parent().expect("a mod's folder is in mods/");
         let hidden = |suffix: &str| parent.join(format!(".{}.{suffix}", export.villager.mod_name));
@@ -288,6 +309,12 @@ impl Decomp {
             let path = path.to_owned();
             move |e| WriteError::Io(path, e)
         };
+        // An export interrupted between its renames left the earlier one
+        // aside; put it back first, so it is never the only copy deleted.
+        if std::fs::symlink_metadata(&dir).is_err() && old.is_dir() {
+            std::fs::rename(&old, &dir).map_err(io(&old))?;
+        }
+        let replaces = self.check_mod(export)?.is_some();
         for leftover in [&new, &old] {
             if leftover.exists() {
                 std::fs::remove_dir_all(leftover).map_err(io(leftover))?;
@@ -344,10 +371,11 @@ fn villager_inc(
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{GENERATED}: villager {} (ID {:#06X}). Exporting the project again replaces this folder.",
+        "{GENERATED}: villager {} in slot {slot} (ID {:#06X})",
         v.name.as_str(),
         v.slot.villager_id()
     );
+    let _ = writeln!(out, "// Exporting its project again replaces this folder.");
     let _ = writeln!(out, "{SLOT_LINE}{slot}");
     let _ = writeln!(out, "#if defined(MOD_SECTION_EXTERNS)");
     out.push_str(&textures.table_externs());
@@ -358,7 +386,7 @@ fn villager_inc(
     let _ = writeln!(out, "#elif defined(MOD_SECTION_DEFAULT)");
     let _ = writeln!(
         out,
-        "    {{ {}, MOD_CATCHPHRASE_STR({slot}), {} }},",
+        "    {{ {}, MOD_CATCHPHRASE_STR, {} }},",
         rows.cloth, rows.umbrella
     );
     let _ = writeln!(out, "#elif defined(MOD_SECTION_GROW)");

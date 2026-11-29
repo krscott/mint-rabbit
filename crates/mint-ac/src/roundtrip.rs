@@ -517,10 +517,16 @@ fn new_villager_exports_as_a_mod() {
     };
     p.set_target_options(villager.with_options(&p.target().options));
 
-    // The decomp documents mods in mods/README.md.
+    // Only a decomp with a mod loader builds mods; it documents them in
+    // mods/README.md.
+    assert!(matches!(
+        decomp.export_mod(&p),
+        Err(WriteError::NoModLoader(_))
+    ));
+    write_file(dir.path(), "tools/mods.py", "");
     write_file(dir.path(), "mods/README.md", "# Mods\n");
     let export = decomp.export_mod(&p).unwrap();
-    assert!(!export.own_model());
+    assert_eq!(export.model(), "t_1");
     let file = |e: &crate::ModExport, name: &str| {
         crate::mods::files(e)
             .iter()
@@ -535,7 +541,7 @@ fn new_villager_exports_as_a_mod() {
         "mod_wolfcat_tmem_txt, mod_wolfcat_pal",
         "0, 32, 128 }",
         "    mNpc_LOOKS_NANIWA_LADY,\n",
-        "{ ITM_CLOTH026, MOD_CATCHPHRASE_STR(3), 19 },",
+        "{ ITM_CLOTH026, MOD_CATCHPHRASE_STR, 19 },",
         "    mNpc_GROW_STARTER,\n",
         "{ 1, 1, ITM_WALL13, ITM_CARPET22, 550, 551 },",
         "{ 0x57, 0x6F, 0x6C, 0x66, 0x63, 0x61, 0x74, 0x20 }, /* \"Wolfcat\" */",
@@ -548,16 +554,29 @@ fn new_villager_exports_as_a_mod() {
             .contains("mod_wolfcat_pal[]")
     );
 
-    // Written, and written again over the earlier export.
+    // Written, and written again over the earlier export, which the check
+    // describes.
+    assert_eq!(decomp.check_mod(&export).unwrap(), None);
     let written = decomp.write_mod(&export).unwrap();
     assert_eq!(written, dir.path().join("mods/wolfcat"));
     assert_eq!(
         std::fs::read_to_string(written.join("villager.inc")).unwrap(),
         inc
     );
+    assert_eq!(
+        decomp.check_mod(&export).unwrap().as_deref(),
+        Some("villager Wolfcat in slot 3 (ID 0xE0F1)")
+    );
     std::fs::write(written.join("stale.c"), "").unwrap();
     decomp.write_mod(&export).unwrap();
     assert!(!written.join("stale.c").exists());
+
+    // An export interrupted after setting the earlier one aside gets it back
+    // before replacing it.
+    let aside = dir.path().join("mods/.wolfcat.old");
+    std::fs::rename(&written, &aside).unwrap();
+    decomp.write_mod(&export).unwrap();
+    assert!(written.join("villager.inc").is_file() && !aside.exists());
 
     // Edited geometry draws the villager on a model of its own.
     let mut model = p.model().clone();
@@ -567,7 +586,7 @@ fn new_villager_exports_as_a_mod() {
     let mut edited = edited;
     edited.set_target_options(p.target().options.clone());
     let own = decomp.export_mod(&edited).unwrap();
-    assert!(own.own_model());
+    assert_eq!(own.model(), "mod_wolfcat");
     assert!(
         file(&own, "model.c")
             .unwrap()
@@ -579,17 +598,23 @@ fn new_villager_exports_as_a_mod() {
             .contains("&cKF_bs_r_mod_wolfcat,")
     );
 
-    // Another mod's slot, and a folder mint-rabbit didn't write, are refused.
+    // Another mod's slot, also through a link as the build follows, and a
+    // folder mint-rabbit didn't write, are refused.
     write_file(
         dir.path(),
-        "mods/other/villager.inc",
+        "elsewhere/other/villager.inc",
         "// villager slot: 3\n",
     );
+    std::os::unix::fs::symlink(
+        dir.path().join("elsewhere/other"),
+        dir.path().join("mods/other"),
+    )
+    .unwrap();
     assert!(matches!(
         decomp.write_mod(&export),
         Err(WriteError::SlotTaken { slot: 3, by }) if by == "other"
     ));
-    std::fs::remove_dir_all(dir.path().join("mods/other")).unwrap();
+    std::fs::remove_file(dir.path().join("mods/other")).unwrap();
     std::fs::write(written.join("villager.inc"), "// villager slot: 3\n").unwrap();
     assert!(matches!(
         decomp.write_mod(&export),

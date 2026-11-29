@@ -201,8 +201,9 @@ characters, such as Tom Nook, are not villagers.
 _Avoid_: NPC, character
 
 **Species**:
-The model a villager is drawn on, such as Cat or Wolf; a new villager whose
-geometry was edited is drawn as a new species named after its mod.
+The kind of animal a villager is, such as Cat or Wolf, which fixes the model
+it's drawn on; a new villager whose geometry was edited is a new species named
+after its mod.
 _Avoid_: Animal type, race
 
 **Texture Set**:

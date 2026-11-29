@@ -131,8 +131,12 @@ pub enum WriteError {
     NotNewVillager,
     #[error("texture set {0} is not a villager's, so a new villager can't be based on it")]
     BaseNotVillager(String),
-    #[error("villager slot {slot} is taken by mod {by}; choose another slot")]
+    #[error(
+        "villager slot {slot} is taken by mod {by}; choose another slot, or delete mods/{by} if it is an earlier export of this villager"
+    )]
     SlotTaken { slot: u8, by: String },
+    #[error("{0} has no mod loader (tools/mods.py) to build mods; use a decomp that has one")]
+    NoModLoader(PathBuf),
     #[error(
         "{0} wasn't written by mint-rabbit, so exporting won't replace it; choose another mod name"
     )]
@@ -351,11 +355,7 @@ impl Decomp {
 
     /// Checks that `export`'s textures have the slots and sizes the model of
     /// villager `v` reads.
-    pub(crate) fn check_sizes(
-        &self,
-        export: &TextureExport,
-        v: &VillagerRef,
-    ) -> Result<(), WriteError> {
+    fn check_sizes(&self, export: &TextureExport, v: &VillagerRef) -> Result<(), WriteError> {
         let expected = crate::export::texture_sizes(&self.import(v)?);
         if expected == export.texture_sizes {
             Ok(())

@@ -368,6 +368,24 @@ fn main() {
         "src/data/npc/grow_list.c",
         "s8 npc_grow_list[] = { mNpc_GROW_STARTER };\n",
     );
+    // The rest of the villager lists, which a new villager takes rows from,
+    // and the mod loader that would build one.
+    save(
+        "src/data/npc/default_list.c",
+        "mNpc_Default_Data_c npc_def_list[] = { { ITM_CLOTH003, 0x0025, 0x00 } };\n",
+    );
+    save(
+        "src/data/npc/house_list.c",
+        "mNpc_NpcHouseData_c npc_house_list[] = { { 1, 1, ITM_WALL13, ITM_CARPET22, 0, 0 } };\n",
+    );
+    save(
+        "src/game/m_name_table.c",
+        "u8 npc_looks_table[ALL_NPC_NUM] = { mNpc_LOOKS_BOY };\n",
+    );
+    save(
+        "tools/mods.py",
+        "# Stands in for the decomp's mod loader, which builds mods/.\n",
+    );
     // The idle pose, all fixed values: the root translation, then each
     // joint's x, y, z rotation in tenths of a degree; only the head turns.
     let mut fixed = vec![0, 300, 0];

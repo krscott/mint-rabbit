@@ -17,14 +17,6 @@ pub const OPTION_CATCHPHRASE: &str = "catchphrase";
 /// Export target option of a new villager: its personality.
 pub const OPTION_PERSONALITY: &str = "personality";
 
-const NEW_VILLAGER_OPTIONS: [&str; 5] = [
-    OPTION_MOD,
-    OPTION_SLOT,
-    OPTION_NAME,
-    OPTION_CATCHPHRASE,
-    OPTION_PERSONALITY,
-];
-
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum VillagerError {
     #[error(
@@ -33,7 +25,7 @@ pub enum VillagerError {
     ModName(String),
     #[error("the villager slot {0:?} must be a number from 0 to {max}", max = VillagerSlot::COUNT - 1)]
     Slot(String),
-    #[error("the {field} is empty")]
+    #[error("the {field} is blank")]
     EmptyText { field: &'static str },
     #[error("the {field} {text:?} is longer than the game's {max} characters")]
     LongText {
@@ -74,8 +66,9 @@ impl ModName {
         &self.0
     }
 
-    /// The prefix of the C symbols the mod defines, which no symbol of the
-    /// game's starts with.
+    /// What the C symbols the mod defines are named after, as the skeleton
+    /// `cKF_bs_r_mod_<name>` and palette `mod_<name>_pal`. No symbol of the
+    /// game's has it.
     #[must_use]
     pub fn symbol_prefix(&self) -> String {
         format!("mod_{}", self.0)
@@ -140,7 +133,7 @@ fn shows_as_ascii(c: char) -> bool {
 
 impl<const N: usize> GameText<N> {
     pub fn new(field: &'static str, text: &str) -> Result<Self, VillagerError> {
-        if text.is_empty() {
+        if text.trim().is_empty() {
             return Err(VillagerError::EmptyText { field });
         }
         if let Some(ch) = text.chars().find(|&c| !shows_as_ascii(c)) {
@@ -281,7 +274,6 @@ impl NewVillager {
         ] {
             out.insert(key.to_owned(), value);
         }
-        debug_assert!(NEW_VILLAGER_OPTIONS.iter().all(|k| out.contains_key(*k)));
         out
     }
 }
@@ -307,10 +299,12 @@ mod tests {
             GameText::<8>::new("name", "é"),
             Err(VillagerError::BadCharacter { .. })
         ));
-        assert_eq!(
-            GameText::<8>::new("name", ""),
-            Err(VillagerError::EmptyText { field: "name" })
-        );
+        for blank in ["", "  "] {
+            assert_eq!(
+                GameText::<8>::new("name", blank),
+                Err(VillagerError::EmptyText { field: "name" })
+            );
+        }
     }
 
     #[test]
