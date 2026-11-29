@@ -17,8 +17,8 @@ use crate::{
 
 /// Most triangles one `gsSPNTrianglesInit_5b` group can count.
 const MAX_GROUP_TRIANGLES: usize = 128;
-const EYE_VARIANTS: usize = 8;
-const MOUTH_VARIANTS: usize = 6;
+pub(crate) const EYE_VARIANTS: usize = 8;
+pub(crate) const MOUTH_VARIANTS: usize = 6;
 const PALETTE_LEN: usize = 16;
 
 /// Child counts of the skeleton every villager model shares, in depth-first
@@ -155,45 +155,20 @@ impl TextureExport {
         &self.texture_c
     }
 
-    /// The declarations [`Self::draw_row`] needs.
-    pub(crate) fn table_externs(&self) -> String {
-        let mut out = String::new();
-        let _ = writeln!(out, "extern cKF_Skeleton_R_c cKF_bs_r_{};", self.model);
-        let _ = writeln!(out, "extern unsigned short {}[];", self.symbols.palette);
-        for n in self.symbols.all().skip(1) {
-            let _ = writeln!(out, "extern unsigned char {n}[];");
-        }
-        out
-    }
-
-    /// The `npc_draw_data_tbl` row drawing the texture set on its model,
-    /// with `fields`, the rest of the row, taken from another villager.
-    pub(crate) fn draw_row(&self, fields: &crate::import::TableFields) -> String {
-        let list = |names: &[String], len: usize| {
-            (0..len)
-                .map(|i| names.get(i).map_or("NULL", String::as_str).to_owned())
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+    /// A villager table entry drawing the texture set on its model, with
+    /// `fields` for the rest of the entry.
+    pub(crate) fn villager_ref(&self, fields: crate::import::TableFields) -> crate::VillagerRef {
         let s = &self.symbols;
-        format!(
-            "    {{
-        {}, {},
-        &cKF_bs_r_{},
-        {{ {}, {}, {{ {} }}, {{ {} }}, {} }},
-        {}
-    }},
-",
-            fields.model_bank,
-            fields.texture_bank,
-            self.model,
-            s.body,
-            s.palette,
-            list(&s.eyes, EYE_VARIANTS),
-            list(&s.mouths, MOUTH_VARIANTS),
-            fields.texture_extra.join(", "),
-            fields.extra.join(", "),
-        )
+        crate::VillagerRef {
+            index: 0,
+            model: self.model.clone(),
+            texture_set: self.texture_set.clone(),
+            tmem: s.body.clone(),
+            palette: s.palette.clone(),
+            eyes: s.eyes.clone(),
+            mouths: s.mouths.clone(),
+            fields,
+        }
     }
 }
 

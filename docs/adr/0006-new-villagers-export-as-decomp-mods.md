@@ -1,9 +1,11 @@
 # New villagers export as decomp mods
 
 A project that makes a new Animal Crossing villager exports it as a mod: a
-self-contained folder of generated C, `mods/<name>/` in the decomp checkout,
-that a generic mod loader in the decomp builds into `foresta.rel` in
-non-matching builds only. mint-rabbit never edits decomp sources to add a
+self-contained folder, `mods/<name>/` in the decomp checkout, that a generic
+mod loader in the decomp builds into `foresta.rel` in non-matching builds
+only. The folder holds generated C for the textures and any model, and a
+`villager.json` giving the villager's row in each of the game's tables by
+field name, which the loader checks and writes into the tables as C. mint-rabbit never edits decomp sources to add a
 villager. The loader, not each mod, owns every change the game needs to
 accept more villagers, so adding one is an export and a rebuild with nothing
 pasted by hand.
@@ -32,6 +34,10 @@ false, so it keeps reading the original game's tables from a modded checkout.
   thousands of lines it doesn't own and conflicts with upstream merges.
 - **Take over existing villager IDs**: no count changes, but every new
   villager costs an original one, and keeps its name.
+- **Table rows as C in the mod**: the loader just pastes them in, but every
+  mod must lay out one preprocessor section per table in step with the
+  loader, and its mistakes surface as compile errors in generated code
+  rather than as the loader naming the field at fault.
 - **Species mods shared by villager mods**: one copy of a new species' model,
   but mint-rabbit would have to import mods, and mods would depend on each
   other.

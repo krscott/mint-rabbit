@@ -23,8 +23,8 @@ use crate::{
 /// The animation whose first frame poses imported models.
 const POSE_ANIMATION: &str = "cKF_ba_r_npc_1_wait1";
 pub(crate) const POSE_FILE: &str = "src/data/npc/npc_1_wait1.c";
-const DRAW_DATA_FILE: &str = "src/data/npc/npc_draw_data.c";
-const DRAW_DATA_TABLE: &str = "npc_draw_data_tbl";
+pub(crate) const DRAW_DATA_FILE: &str = "src/data/npc/npc_draw_data.c";
+pub(crate) const DRAW_DATA_TABLE: &str = "npc_draw_data_tbl";
 /// How each villager joins a town, in villager table order.
 pub(crate) const GROW_FILE: &str = "src/data/npc/grow_list.c";
 pub(crate) const GROW_LIST: &str = "npc_grow_list";
