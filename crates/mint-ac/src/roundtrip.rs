@@ -101,23 +101,11 @@ fn canonical(p: &Project) -> Canonical {
 }
 
 /// Exports `project` and imports the result again.
-/// Parses one villager table entry.
-fn table_row(entry: &str) -> crate::VillagerRef {
-    let table = CFile::parse_str(
-        Path::new("table.c"),
-        &format!("aNPC_draw_data_c npc_draw_data_tbl[] = {{\n{entry}}};"),
-    )
-    .unwrap();
-    parse_villagers(&table).unwrap().remove(0)
-}
-
 fn reimport(project: &Project, pose_file: &CFile) -> Project {
     let out = export(project, "rt_1", "rt_1").unwrap();
     let model = CFile::parse_str(Path::new("rt_1.c"), &out.model_c).unwrap();
     let tex = CFile::parse_str(Path::new("rt_1_tex.c"), &out.textures.texture_c).unwrap();
-    let v = out
-        .textures
-        .villager_ref(table_row(&synthetic_row()).fields);
+    let v = out.textures.villager_ref();
     build_project(&model, &tex, pose_file, &v).unwrap()
 }
 
@@ -660,6 +648,14 @@ fn new_villager_exports_as_a_mod() {
         Err(WriteError::SlotTaken { slot: 3, by }) if by == "other"
     ));
     std::fs::remove_file(dir.path().join("mods/other")).unwrap();
+    // So is exporting while another mod's villager file is unreadable, since
+    // the slot it takes is unknown.
+    write_file(dir.path(), "mods/broken/villager.json", "{ \"slot\": ");
+    assert!(matches!(
+        decomp.write_mod(&export),
+        Err(WriteError::BadModFile(path, _)) if path.ends_with("broken/villager.json")
+    ));
+    std::fs::remove_dir_all(dir.path().join("mods/broken")).unwrap();
     // A mod folder that is a link isn't replaced.
     let kept = dir.path().join("elsewhere/wolfcat");
     std::fs::rename(&written, &kept).unwrap();

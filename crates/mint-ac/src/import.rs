@@ -141,6 +141,8 @@ pub enum WriteError {
         "{0} is a link, which exporting would replace with a folder; remove the link, or choose another mod name"
     )]
     ModIsLink(PathBuf),
+    #[error("{0} isn't a villager file the decomp's mod loader reads ({1}); fix or remove it")]
+    BadModFile(PathBuf, String),
     #[error("{0} builds don't include mods; use another game version, such as GAFE01_00")]
     NoModsForVersion(String),
     #[error(
@@ -212,7 +214,7 @@ pub struct VillagerRef {
 }
 
 /// The parts of a villager table entry besides its model and textures, as C.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TableFields {
     pub model_bank: String,
     pub texture_bank: String,

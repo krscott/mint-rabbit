@@ -155,9 +155,9 @@ impl TextureExport {
         &self.texture_c
     }
 
-    /// A villager table entry drawing the texture set on its model, with
-    /// `fields` for the rest of the entry.
-    pub(crate) fn villager_ref(&self, fields: crate::import::TableFields) -> crate::VillagerRef {
+    /// A villager table entry drawing the texture set on its model, enough
+    /// to import it again.
+    pub(crate) fn villager_ref(&self) -> crate::VillagerRef {
         let s = &self.symbols;
         crate::VillagerRef {
             index: 0,
@@ -167,7 +167,7 @@ impl TextureExport {
             palette: s.palette.clone(),
             eyes: s.eyes.clone(),
             mouths: s.mouths.clone(),
-            fields,
+            fields: crate::import::TableFields::default(),
         }
     }
 }

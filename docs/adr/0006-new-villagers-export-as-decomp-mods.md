@@ -5,10 +5,10 @@ self-contained folder, `mods/<name>/` in the decomp checkout, that a generic
 mod loader in the decomp builds into `foresta.rel` in non-matching builds
 only. The folder holds generated C for the textures and any model, and a
 `villager.json` giving the villager's row in each of the game's tables by
-field name, which the loader checks and writes into the tables as C. mint-rabbit never edits decomp sources to add a
-villager. The loader, not each mod, owns every change the game needs to
-accept more villagers, so adding one is an export and a rebuild with nothing
-pasted by hand.
+field name, which the loader checks and writes into the tables as C.
+mint-rabbit never edits decomp sources to add a villager. The loader, not each
+mod, owns every change the game needs to accept more villagers, so adding one
+is an export and a rebuild with nothing pasted by hand.
 
 Each mod adds one villager with a new ID rather than taking over an existing
 one. Its name and catchphrase come from compiled tables instead of the disc,

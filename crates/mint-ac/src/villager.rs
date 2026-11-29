@@ -111,12 +111,6 @@ impl VillagerSlot {
     pub fn get(self) -> u8 {
         self.0
     }
-
-    /// The villager's ID in the game.
-    #[must_use]
-    pub fn villager_id(self) -> u16 {
-        0xE0EE + u16::from(self.0)
-    }
 }
 
 /// Text the game shows, of at most `N` characters, each of which the game
@@ -156,15 +150,6 @@ impl<const N: usize> GameText<N> {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-
-    /// The game's bytes for the text, padded with spaces as the game pads
-    /// names.
-    #[must_use]
-    pub fn bytes(&self) -> [u8; N] {
-        let mut out = [b' '; N];
-        out[..self.0.len()].copy_from_slice(self.0.as_bytes());
-        out
     }
 }
 
@@ -210,7 +195,7 @@ impl Personality {
     }
 
     /// The decomp's name for it.
-    pub(crate) fn c_name(self) -> &'static str {
+    fn c_name(self) -> &'static str {
         match self {
             Self::Normal => "mNpc_LOOKS_GIRL",
             Self::Peppy => "mNpc_LOOKS_KO_GIRL",
@@ -285,7 +270,7 @@ mod tests {
     #[test]
     fn game_text_pads_and_refuses_what_the_game_shows_otherwise() {
         let name = GameText::<8>::new("name", "Wolfcat").unwrap();
-        assert_eq!(&name.bytes(), b"Wolfcat ");
+        assert_eq!(name.as_str(), "Wolfcat");
         assert!(GameText::<8>::new("name", "Wolfcat!").is_ok());
         assert!(matches!(
             GameText::<8>::new("name", "Wolfcat!!"),
@@ -313,10 +298,7 @@ mod tests {
         for bad in ["", "2cat", "Cat", "cat-2", "_cat"] {
             assert!(ModName::new(bad).is_err(), "{bad:?}");
         }
-        assert_eq!(
-            VillagerSlot::parse("16").map(VillagerSlot::villager_id),
-            Ok(0xE0FE)
-        );
+        assert_eq!(VillagerSlot::parse("16").map(VillagerSlot::get), Ok(16));
         assert!(VillagerSlot::parse("17").is_err());
         assert!(VillagerSlot::parse("-1").is_err());
     }
