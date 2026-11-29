@@ -115,12 +115,21 @@ and a file it can't read leaves the project as it was and says why. Saving the
 project rewrites the PNGs. Copy model file path and Open model file folder help
 find the file from Blender.
 
-The File menu's exports either replace the imported villager's texture set or
-its model in the decomp, after which the decomp must be built with
-`python configure.py --non-matching && ninja`, or write a new texture set to a
-folder with the steps for adding it. Replacing the model changes every villager
-drawn on it. The status bar says whether the project can export, and if not,
-why.
+The File menu's exports replace the imported villager's texture set or its
+model in the decomp, after which the decomp must be built with
+`python configure.py --non-matching && ninja`. Replacing the model changes every
+villager drawn on it. The status bar says whether the project can export, and
+if not, why.
+
+File > Make a new villager… turns the project into a villager the game doesn't
+have, with its own name, catchphrase, personality, and villager slot (0 to 16,
+which fixes its ID in saves). It keeps the imported villager's clothes,
+umbrella, house, and voice. File > Export mod then writes it to the decomp's
+`mods/<name>/`, drawn on its own copy of the model if its geometry was edited,
+and on the imported villager's model if not. Registering mods needs a decomp
+with a mod loader, such as [this fork's](https://github.com/krscott/ac-decomp)
+(see its `mods/README.md`); a modded build
+(`python configure.py --non-matching && ninja`) then includes every mod there.
 
 To try the app without a disc, `just demo` writes a generated villager to a
 decomp-shaped directory and opens it.

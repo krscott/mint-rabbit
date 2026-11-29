@@ -201,8 +201,8 @@ characters, such as Tom Nook, are not villagers.
 _Avoid_: NPC, character
 
 **Species**:
-The kind of animal a villager is, such as Cat or Wolf; each villager model
-belongs to one species.
+The model a villager is drawn on, such as Cat or Wolf; a new villager whose
+geometry was edited is drawn as a new species named after its mod.
 _Avoid_: Animal type, race
 
 **Texture Set**:
@@ -213,3 +213,19 @@ _Avoid_: Skin, villager textures
 **Islander**:
 A villager who lives on the island instead of moving into town.
 _Avoid_: Island villager
+
+**Personality**:
+A villager's kind of character, such as Lazy or Snooty, which picks its
+dialogue.
+_Avoid_: Looks, type
+
+**Villager Slot**:
+One of the places a mod can add a villager in, which fixes the villager's ID
+in saves; unrelated to a texture's slot.
+_Avoid_: Villager index, ID
+
+**Mod**:
+A self-contained addition to the game that an export writes beside the
+decompiled source, such as a villager and the species it is drawn as; only a
+modded build includes it, and it never changes the original game's files.
+_Avoid_: Patch, plugin, pack

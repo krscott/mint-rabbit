@@ -348,11 +348,20 @@ fn main() {
         "src/data/npc/model/tex/demo_1.c",
         export.textures.texture_c(),
     );
+    // The one villager's row: banks, skeleton, textures, and the settings
+    // after them, which the demo doesn't read.
+    let eyes: Vec<String> = (1..=8)
+        .map(|k| format!("demo_1_eye{k}_TA_tex_txt"))
+        .collect();
+    let mouths: Vec<String> = (1..=6)
+        .map(|k| format!("demo_1_mouth{k}_TA_tex_txt"))
+        .collect();
     save(
         "src/data/npc/npc_draw_data.c",
         &format!(
-            "extern aNPC_draw_data_c npc_draw_data_tbl[] = {{\n{}}};\n",
-            export.textures.table_entry(None).unwrap()
+            "extern aNPC_draw_data_c npc_draw_data_tbl[] = {{\n    {{ 0, 0, &cKF_bs_r_demo_1, {{ demo_1_tmem_txt, demo_1_pal, {{ {} }}, {{ {} }}, 0, 0, 0 }}, 0.01 }},\n}};\n",
+            eyes.join(", "),
+            mouths.join(", ")
         ),
     );
     save(

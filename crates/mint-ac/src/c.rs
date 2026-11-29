@@ -2,10 +2,13 @@
 //! top-level `name = initializer;` declarations whose initializers are
 //! brace lists of constant expressions and macro calls.
 //!
-//! The only directive accepted is a plain `#include "file"`; any other is a
-//! syntax error. Included `.inc` files are spliced in, since that is how the
-//! decomp pulls extracted asset data into its sources; other includes are
-//! headers the reader does not need.
+//! The only directives accepted are a plain `#include "file"` and the mod
+//! sections `#if MOD_VILLAGER_NUM > 0` ... `#else` ... `#endif`, which the
+//! reader takes as false: it reads the original game's tables, which mods add
+//! rows to only in modded builds. Any other directive is a syntax error.
+//! Included `.inc` files are spliced in, since that is how the decomp pulls
+//! extracted asset data into its sources; other includes are headers the
+//! reader does not need.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -335,6 +338,7 @@ fn tokenize(
     let mut i = 0;
     let mut line = 1u32;
     let mut at_line_start = true;
+    let mut section = ModSection::Outside;
     while i < bytes.len() {
         let c = bytes[i];
         if c == b'\n' {
@@ -347,33 +351,33 @@ fn tokenize(
             i += 1;
             continue;
         }
-        if c == b'#' && at_line_start {
+        if at_line_start && (c == b'#' || section == ModSection::Skipped) {
             let end = text[i..].find('\n').map_or(bytes.len(), |n| i + n);
-            let name = include_name(&text[i + 1..end]).ok_or_else(|| {
-                syntax(
-                    line,
-                    format!(
-                        "unsupported directive {:?}; asset sources may only use #include \"file\"",
-                        text[i..end].trim()
-                    ),
-                )
-            })?;
-            // Only extracted asset data (.inc) is spliced in; headers declare
-            // types and macros the reader does not need.
-            if Path::new(name)
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("inc"))
-            {
-                let found = include_dirs
-                    .iter()
-                    .map(|d| d.join(name))
-                    .find(|p| p.is_file())
-                    .ok_or_else(|| CError::MissingInclude {
-                        path: path.clone(),
+            if c == b'#' {
+                let unsupported = || {
+                    syntax(
                         line,
-                        name: name.to_owned(),
-                    })?;
-                tokenize_file(&found, include_dirs, files, out)?;
+                        format!(
+                            "unsupported directive {:?}; asset sources may only use #include \"file\" and #if MOD_VILLAGER_NUM > 0 sections",
+                            text[i..end].trim()
+                        ),
+                    )
+                };
+                match (Directive::parse(&text[i + 1..end]), section) {
+                    (Some(Directive::ModsIf), ModSection::Outside) => {
+                        section = ModSection::Skipped;
+                    }
+                    (Some(Directive::Else), ModSection::Skipped) => section = ModSection::Else,
+                    (Some(Directive::Endif), ModSection::Skipped | ModSection::Else) => {
+                        section = ModSection::Outside;
+                    }
+                    // A skipped section's other directives are the mods'.
+                    (Some(Directive::Include(_)) | None, ModSection::Skipped) => {}
+                    (Some(Directive::Include(name)), _) => {
+                        splice_include(name, &path, line, include_dirs, files, out)?;
+                    }
+                    _ => return Err(unsupported()),
+                }
             }
             i = end;
             continue;
@@ -435,7 +439,74 @@ fn tokenize(
         };
         out.push(Token { tok, file, line });
     }
-    Ok(())
+    if section == ModSection::Outside {
+        Ok(())
+    } else {
+        Err(syntax(
+            line,
+            "#if MOD_VILLAGER_NUM > 0 has no #endif".into(),
+        ))
+    }
+}
+
+/// Splices in the `.inc` file `name`, which `path` includes at `line`. Other
+/// includes are headers, which declare types and macros the reader does not
+/// need.
+fn splice_include(
+    name: &str,
+    path: &Path,
+    line: u32,
+    include_dirs: &[PathBuf],
+    files: &mut Vec<PathBuf>,
+    out: &mut Vec<Token>,
+) -> Result<(), CError> {
+    if !Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("inc"))
+    {
+        return Ok(());
+    }
+    let found = include_dirs
+        .iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+        .ok_or_else(|| CError::MissingInclude {
+            path: path.to_owned(),
+            line,
+            name: name.to_owned(),
+        })?;
+    tokenize_file(&found, include_dirs, files, out)
+}
+
+/// Where the tokenizer is relative to a mod section.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModSection {
+    Outside,
+    /// The `#if MOD_VILLAGER_NUM > 0` branch, which the reader skips.
+    Skipped,
+    /// The `#else` branch, which the reader reads.
+    Else,
+}
+
+enum Directive<'a> {
+    Include(&'a str),
+    ModsIf,
+    Else,
+    Endif,
+}
+
+impl<'a> Directive<'a> {
+    /// The directive of a line (the text after `#`), or `None` for one the
+    /// reader doesn't accept.
+    fn parse(line: &'a str) -> Option<Self> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["if", "MOD_VILLAGER_NUM", ">", "0"] => Some(Self::ModsIf),
+            ["else"] => Some(Self::Else),
+            ["endif"] => Some(Self::Endif),
+            _ => include_name(line).map(Self::Include),
+        }
+    }
 }
 
 /// The file named by a directive line (the text after `#`) of exactly the
@@ -763,6 +834,42 @@ mod tests {
             );
         }
         assert!(CFile::parse_str(Path::new("t.c"), "# include \"c_keyframe.h\"\n").is_ok());
+    }
+
+    #[test]
+    fn reads_original_tables_past_mod_sections() {
+        let file = parse(
+            "s8 grow[] = {
+                1,
+            #if MOD_VILLAGER_NUM > 0
+            #define MOD_SECTION_GROW
+            #include \"mods/villagers.inc\"
+                -1, (
+            #else
+                2,
+            #endif
+                3,
+            #if MOD_VILLAGER_NUM > 0
+                4,
+            #endif
+            };",
+        );
+        assert_eq!(
+            file.get("grow").unwrap().init.as_ints(),
+            Some(vec![1, 2, 3])
+        );
+        for text in [
+            "#if MOD_VILLAGER_NUM > 0\n",
+            "#else\n",
+            "#if MOD_VILLAGER_NUM > 0\n#else\n#else\n#endif\n",
+            "#if MOD_VILLAGER_NUM > 0\n#if MOD_VILLAGER_NUM > 0\n#endif\n#endif\n",
+            "#if MOD_VILLAGER_NUM > 0\n#else\n#define X 1\n#endif\n",
+        ] {
+            assert!(
+                CFile::parse_str(Path::new("t.c"), text).is_err(),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
