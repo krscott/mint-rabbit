@@ -21,9 +21,12 @@ only when its geometry differs from the base model's, and names every global
 symbol it defines after `mod_<name>`, which no symbol of the game's has, so
 mods never clash with the game, share, or depend on one another.
 
-The loader adds the mod villagers' rows inside the game's tables, guarded by
-`#if MOD_VILLAGER_NUM > 0`. mint-rabbit's C reader takes those sections as
-false, so it keeps reading the original game's tables from a modded checkout.
+The loader writes the mod villagers' rows into a generated include, which the
+game's tables include unconditionally, after the original villagers and
+before the two test villagers. Without mods the include is empty, so the
+tables need no preprocessor conditionals. mint-rabbit's C reader skips that
+include, so it keeps reading the original game's tables from a modded
+checkout.
 
 ## Considered Options
 
@@ -46,9 +49,10 @@ false, so it keeps reading the original game's tables from a modded checkout.
 
 - The game stores a villager's name ID in a byte with `0xFF` meaning none,
   and tracks which villagers have appeared in 256 bits, so there are at most
-  17 new villagers (indices 238 to 254) until the save format changes.
+  17 new villagers (indices 236 to 252, which moves the test villagers to as
+  high as 253 and 254) until the save format changes.
 - New villagers can't be islanders, whose tables and GBA textures are fixed.
 - A save made with mods refers to villager IDs the original game lacks.
 - Two villagers of one new species each carry a copy of its model.
-- The decomp's table sources may use no other preprocessor conditionals than
-  that one, or mint-rabbit can't read them.
+- The decomp's table sources may use no preprocessor conditionals, or
+  mint-rabbit can't read them.

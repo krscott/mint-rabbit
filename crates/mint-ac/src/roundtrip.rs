@@ -445,7 +445,7 @@ fn synthetic_decomp(project: &Project) -> (tempfile::TempDir, Decomp) {
     // The villager lists, shaped like the decomp's own, mod sections included.
     let mods = |name: &str| {
         format!(
-            "#if MOD_VILLAGER_NUM > 0\n#define MOD_SECTION_{name}\n#include \"mods/villagers.inc\"\n#endif\n"
+            "#define MOD_SECTION_{name}\n#include \"mods/villagers.inc\"\n#undef MOD_SECTION_{name}\n"
         )
     };
     write_file(
@@ -459,8 +459,9 @@ fn synthetic_decomp(project: &Project) -> (tempfile::TempDir, Decomp) {
     write_file(
         dir.path(),
         "src/data/npc/grow_list.c",
-        &String::from(
-            "s8 npc_grow_list[] = {\n  mNpc_GROW_STARTER,\n#if MOD_VILLAGER_NUM > 0\n  mNpc_GROW_NEVER,\n#define MOD_SECTION_GROW\n#include \"mods/villagers.inc\"\n#else\n  mNpc_GROW_STARTER\n#endif\n};\n",
+        &format!(
+            "s8 npc_grow_list[] = {{\n  mNpc_GROW_STARTER,\n{}  mNpc_GROW_STARTER\n}};\nMOD_ASSERT_ARRAY_COUNT(npc_grow_list, ALL_NPC_NUM);\n",
+            mods("GROW")
         ),
     );
     write_file(

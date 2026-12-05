@@ -88,8 +88,9 @@ impl fmt::Display for ModName {
 pub struct VillagerSlot(u8);
 
 impl VillagerSlot {
-    /// The game marks "no villager" with name ID 0xFF, and the 238 original
-    /// villager list entries come first, so 17 more fit.
+    /// The game marks "no villager" with name ID 0xFF, and its villager list
+    /// has 238 entries of its own (236 villagers, then 2 test villagers, who
+    /// follow the new ones), so 17 more fit.
     pub const COUNT: u8 = 17;
 
     pub fn new(slot: u8) -> Result<Self, VillagerError> {
