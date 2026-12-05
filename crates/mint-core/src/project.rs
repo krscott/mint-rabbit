@@ -193,6 +193,12 @@ impl Project {
         &self.target
     }
 
+    /// Replaces the export target's options; the target's adapter checks
+    /// them when exporting.
+    pub fn set_target_options(&mut self, options: BTreeMap<String, String>) {
+        self.target.options = options;
+    }
+
     #[must_use]
     pub fn palette(&self) -> &Palette {
         &self.palette

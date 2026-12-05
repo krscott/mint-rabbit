@@ -229,10 +229,11 @@ enum Confirm {
     ReplaceTextureSet(mint_ac::TextureExport, PathBuf),
     /// Overwrite the model's source file in the decomp.
     ReplaceModel(mint_ac::Export, PathBuf),
+    /// Replace an earlier export of a new villager's mod, in its folder,
+    /// which holds what the last string says.
+    ReplaceMod(mint_ac::ModExport, PathBuf, String),
     /// Save into a folder that holds another project.
     SaveOver(PathBuf),
-    /// Export a texture set over files already in a folder.
-    OverwriteFolder(PathBuf),
     /// Remove a stamp from the library.
     DeleteStamp(String),
 }
@@ -263,10 +264,31 @@ enum Ready {
     TextureSet(String),
     /// Nothing, for this reason.
     Nothing(String),
+    /// A new villager's mod, rather than the decomp's own sources, or why
+    /// it can't export.
+    Mod(Result<(), String>),
 }
+
+/// Why a new villager's project doesn't replace the decomp's sources.
+const MAKES_NEW_VILLAGER: &str = "This project makes a new villager, which exports as a mod";
 
 impl Ready {
     fn of(project: &Project) -> Self {
+        match mint_ac::NewVillager::of(project) {
+            Ok(None) => {}
+            Ok(Some(v)) => {
+                // The export of a model of its own, which covers its
+                // textures; whether it reuses its base villager's model
+                // instead takes the decomp to tell.
+                let stem = v.mod_name.symbol_stem();
+                return Self::Mod(
+                    mint_ac::export(project, &stem, &stem)
+                        .map(drop)
+                        .map_err(|e| e.to_string()),
+                );
+            }
+            Err(e) => return Self::Nothing(e.to_string()),
+        }
         // The model's export holds the texture set's, so the texture set
         // alone is tried only when it fails.
         match export_model(project) {
@@ -283,6 +305,7 @@ impl Ready {
         match self {
             Self::All | Self::TextureSet(_) => None,
             Self::Nothing(e) => Some(e),
+            Self::Mod(_) => Some(MAKES_NEW_VILLAGER),
         }
     }
 
@@ -291,6 +314,7 @@ impl Ready {
         match self {
             Self::All => None,
             Self::TextureSet(e) | Self::Nothing(e) => Some(e),
+            Self::Mod(_) => Some(MAKES_NEW_VILLAGER),
         }
     }
 }
@@ -316,10 +340,8 @@ enum Dialog {
         path: String,
         version: String,
     },
-    /// The name of a texture set to export to a folder, as typed so far.
-    ExportSet {
-        name: String,
-    },
+    /// A new villager's settings, as typed so far.
+    Villager(VillagerForm),
     /// The name of a new stamp of the picked shapes, as typed so far.
     SaveStamp {
         name: String,
@@ -334,6 +356,52 @@ enum Dialog {
     StampColors {
         choices: Vec<Choice>,
     },
+}
+
+/// The settings of a new villager, as typed in its dialog.
+struct VillagerForm {
+    mod_name: String,
+    slot: String,
+    name: String,
+    catchphrase: String,
+    personality: mint_ac::Personality,
+    /// The slots other mods in the decomp take, with their names.
+    taken: Vec<(mint_ac::VillagerSlot, String)>,
+}
+
+impl VillagerForm {
+    fn parse(&self) -> Result<mint_ac::NewVillager, String> {
+        let villager = mint_ac::NewVillager {
+            mod_name: mint_ac::ModName::new(self.mod_name.trim()).map_err(|e| e.to_string())?,
+            slot: mint_ac::VillagerSlot::parse(&self.slot).map_err(|e| e.to_string())?,
+            name: mint_ac::GameText::new("name", &self.name).map_err(|e| e.to_string())?,
+            catchphrase: mint_ac::GameText::new("catchphrase", &self.catchphrase)
+                .map_err(|e| e.to_string())?,
+            personality: self.personality,
+        };
+        mint_ac::check_slot(&self.taken, &villager).map_err(|e| e.to_string())?;
+        Ok(villager)
+    }
+}
+
+/// A mod name made from `text`, such as a project's folder name: lowercase,
+/// with anything else C names don't allow made `_`.
+fn mod_name_from(text: &str) -> String {
+    let name: String = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.starts_with(|c: char| c.is_ascii_lowercase()) {
+        name
+    } else {
+        format!("v{name}")
+    }
 }
 
 /// A texture's name and pixel size.
@@ -475,7 +543,7 @@ fn modal(
 
 /// Where a replacing project comes from.
 enum Replace {
-    Import(VillagerRef),
+    Import(Box<VillagerRef>),
     Open(PathBuf),
     /// Close the window.
     Quit,
@@ -522,8 +590,6 @@ pub struct App {
     placing: Option<Placing>,
     /// Why opening the stamp folder failed, sent by the openers.
     opener_failed: (mpsc::Sender<String>, mpsc::Receiver<String>),
-    /// Name last given to a texture set exported to a folder.
-    folder_set: String,
     /// The window title last set.
     title: String,
     /// Closing was confirmed, so unsaved changes no longer stop it.
@@ -577,7 +643,6 @@ impl App {
             library: Library::new(stamps::default_dir()),
             placing: None,
             opener_failed: mpsc::channel(),
-            folder_set: String::new(),
             title: String::new(),
             quitting: false,
         };
@@ -647,9 +712,6 @@ impl App {
         self.model.camera = Orbit::framing(doc.scene.mesh.bounds_min, doc.scene.mesh.bounds_max);
         self.texture_view = TextureView::default();
         self.paint.color = PaletteIndex(0);
-        self.folder_set = mint_ac::imported_from(doc.editor.project())
-            .map(|i| format!("{}_new", i.texture_set))
-            .unwrap_or_default();
         self.doc = Some(doc);
     }
 
@@ -892,71 +954,116 @@ impl App {
         }
     }
 
-    /// Asks for a folder to export the texture set named `folder_set` to,
-    /// and whether to overwrite an earlier export there.
-    fn export_to_folder(&mut self) {
-        let Some(dir) = rfd::FileDialog::new()
-            .set_title("Export texture set to folder")
-            .pick_folder()
-        else {
-            return;
-        };
-        let set = self.folder_set.trim();
-        let taken = mint_ac::TextureExport::folder_files(set, &dir)
-            .iter()
-            .any(|f| f.exists());
-        if taken {
-            self.ask(Confirm::OverwriteFolder(dir));
-        } else {
-            self.write_folder(&dir);
-        }
-    }
-
-    fn write_folder(&mut self, dir: &Path) {
+    /// Opens the dialog for the new villager's settings: the project's own,
+    /// or for a project that changes a villager the game has, ones to start
+    /// from.
+    fn edit_villager(&mut self) {
         self.status = None;
         let (Some(doc), Some(decomp)) = (&self.doc, self.decomp()) else {
             return;
         };
         let project = doc.editor.project();
-        let result = mint_ac::imported_from(project)
-            .and_then(|i| {
-                mint_ac::export_textures(project, self.folder_set.trim())
-                    .map(|e| (i.texture_set.to_owned(), e))
-            })
-            .map_err(|e| e.to_string())
-            .and_then(|(base, e)| {
-                decomp
-                    .write_texture_folder(&e, &base, dir)
-                    .map_err(|e| e.to_string())
-            });
-        match result {
-            Ok([c, notes]) => {
-                self.tell(format!(
-                    "Wrote {} and {}; the notes say how to add it to the decomp",
-                    c.display(),
-                    notes.display()
-                ));
+        let form = (|| -> Result<VillagerForm, String> {
+            let taken = decomp.mod_slots().map_err(|e| e.to_string())?;
+            let options = &project.target().options;
+            if options.contains_key(mint_ac::OPTION_MOD) {
+                // As the project has them, valid or not, for the dialog to
+                // say what's wrong.
+                let option = |key: &str| options.get(key).cloned().unwrap_or_default();
+                return Ok(VillagerForm {
+                    mod_name: option(mint_ac::OPTION_MOD),
+                    slot: option(mint_ac::OPTION_SLOT),
+                    name: option(mint_ac::OPTION_NAME),
+                    catchphrase: option(mint_ac::OPTION_CATCHPHRASE),
+                    personality: mint_ac::Personality::parse(&option(mint_ac::OPTION_PERSONALITY))
+                        .unwrap_or(mint_ac::Personality::Normal),
+                    taken,
+                });
             }
+            let imported = mint_ac::imported_from(project).map_err(|e| e.to_string())?;
+            let base = decomp
+                .new_villager_base(imported.texture_set)
+                .map_err(|e| e.to_string())?;
+            let personality = decomp.personality(&base).map_err(|e| e.to_string())?;
+            let free = (0..mint_ac::VillagerSlot::COUNT)
+                .find(|&s| !taken.iter().any(|(t, _)| t.get() == s))
+                .ok_or("Every villager slot is taken by a mod")?;
+            let stem = doc
+                .editor
+                .path()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned());
+            Ok(VillagerForm {
+                mod_name: mod_name_from(
+                    &stem.unwrap_or_else(|| format!("{}_new", imported.texture_set)),
+                ),
+                slot: free.to_string(),
+                name: String::new(),
+                catchphrase: String::new(),
+                personality,
+                taken,
+            })
+        })();
+        match form {
+            Ok(form) => self.dialog = Some(Dialog::Villager(form)),
             Err(e) => self.fail(e),
+        }
+    }
+
+    /// Exports the new villager as a mod, asking first to replace an earlier
+    /// export.
+    fn export_mod(&mut self) {
+        self.status = None;
+        let (Some(doc), Some(decomp)) = (&self.doc, self.decomp()) else {
+            return;
+        };
+        let result = decomp
+            .export_mod(doc.editor.project())
+            .and_then(|e| decomp.check_mod(&e).map(|holds| (e, holds)));
+        match result {
+            Ok((export, Some(holds))) => {
+                let dir = decomp.mod_dir(&export.villager().mod_name);
+                self.ask(Confirm::ReplaceMod(export, dir, holds));
+            }
+            Ok((export, None)) => self.write_mod(&export),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    fn write_mod(&mut self, export: &mint_ac::ModExport) {
+        let Some(decomp) = self.decomp() else { return };
+        match decomp.write_mod(export) {
+            Ok(dir) => self.tell(format!(
+                "Wrote {}, drawn on model {}; build with `python configure.py --non-matching && ninja`",
+                dir.display(),
+                export.model()
+            )),
+            Err(e) => self.fail(e.to_string()),
         }
     }
 
     /// Whether the open project can export now, or why not; `None` with no
     /// project open.
     fn export_ready(&mut self) -> Option<Ready> {
-        // The picker holds the open decomp.
-        let has_decomp = self.picker.is_some();
+        // The open decomp, or its files, can change without an edit, and
+        // checking costs only a file stat, so this isn't cached with the
+        // project's check.
+        let builds_mods = self.decomp().map(Decomp::check_builds_mods);
         let doc = self.doc.as_mut()?;
-        if !has_decomp {
+        let Some(builds_mods) = builds_mods else {
             return Some(Ready::Nothing(
                 "Open the decomp this project came from".into(),
             ));
-        }
+        };
         let generation = doc.editor.generation();
         if doc.check.as_ref().is_none_or(|(g, _)| *g != generation) {
             doc.check = Some((generation, Ready::of(doc.editor.project())));
         }
-        doc.check.as_ref().map(|(_, ready)| ready.clone())
+        let ready = doc.check.as_ref().map(|(_, ready)| ready.clone())?;
+        Some(match (ready, builds_mods) {
+            (Ready::Mod(Ok(())), Err(e)) => Ready::Mod(Err(e.to_string())),
+            (ready, _) => ready,
+        })
     }
 
     /// The painted variant shown and what is picked in it, for a control to
@@ -1182,18 +1289,62 @@ impl App {
         {
             self.replace_model();
         }
+        ui.separator();
+        self.villager_items(ui, &ready);
+    }
+
+    /// The File menu's commands for a new villager.
+    /// `ready` is the open project's [`Self::export_ready`].
+    fn villager_items(&mut self, ui: &mut egui::Ui, ready: &Ready) {
+        let new = self
+            .doc
+            .as_ref()
+            .map(|d| mint_ac::NewVillager::of(d.editor.project()));
+        let problem = match ready {
+            Ready::Nothing(e) | Ready::Mod(Err(e)) => Some(e.clone()),
+            _ => None,
+        };
+        // Saved options, valid or not, make the project a new villager.
+        let has_villager = self.doc.as_ref().is_some_and(|d| {
+            d.editor
+                .project()
+                .target()
+                .options
+                .contains_key(mint_ac::OPTION_MOD)
+        });
+        let villager = new.and_then(Result::ok).flatten();
+        if let Some(v) = &villager
+            && ui
+                .add_enabled(
+                    problem.is_none(),
+                    egui::Button::new(format!("Export mod {} to the decomp", v.mod_name)),
+                )
+                .on_hover_text(format!(
+                    "Write the new villager to mods/{} in the decomp, for modded builds",
+                    v.mod_name
+                ))
+                .on_disabled_hover_text(problem.clone().unwrap_or_default())
+                .clicked()
+        {
+            self.export_mod();
+        }
+        let text = if has_villager {
+            "Edit new villager…"
+        } else {
+            "Make a new villager…"
+        };
         if ui
             .add_enabled(
-                textures.is_none(),
-                egui::Button::new("Export new texture set…"),
+                self.doc.is_some() && self.picker.is_some(),
+                egui::Button::new(text),
             )
-            .on_hover_text("A new texture set, based on this villager, with the steps to add it")
-            .on_disabled_hover_text(textures.unwrap_or_default())
+            .on_hover_text(
+                "A villager the game doesn't have, based on this one, which exports as a mod",
+            )
+            .on_disabled_hover_text(problem.unwrap_or_default())
             .clicked()
         {
-            self.dialog = Some(Dialog::ExportSet {
-                name: self.folder_set.clone(),
-            });
+            self.edit_villager();
         }
     }
 
@@ -1330,6 +1481,11 @@ impl App {
                         ui.label("Ready to export");
                         None
                     }
+                    Some(Ready::Mod(Ok(()))) => {
+                        ui.label("Ready to export the mod");
+                        None
+                    }
+                    Some(Ready::Mod(Err(e))) => Some(format!("Can't export the mod: {e}")),
                     Some(Ready::TextureSet(e)) => Some(format!("Can't export the model: {e}")),
                     Some(Ready::Nothing(e)) => Some(format!("Can't export: {e}")),
                 };
@@ -1996,7 +2152,7 @@ impl App {
         match self.dialog.take() {
             Some(Dialog::Confirm(confirm)) => self.confirm_dialog(ctx, confirm),
             Some(Dialog::OpenDecomp { path, version }) => self.decomp_dialog(ctx, path, version),
-            Some(Dialog::ExportSet { name }) => self.export_set_dialog(ctx, name),
+            Some(Dialog::Villager(form)) => self.villager_dialog(ctx, form),
             Some(Dialog::SaveStamp { name, stamp }) => self.save_stamp_dialog(ctx, name, stamp),
             Some(Dialog::RenameStamp { from, name }) => self.rename_stamp_dialog(ctx, from, name),
             Some(Dialog::StampColors { choices }) => self.stamp_colors_dialog(ctx, choices),
@@ -2036,13 +2192,9 @@ impl App {
                 ),
                 "Replace",
             ),
-            Confirm::OverwriteFolder(dir) => (
-                "Replace export?",
-                format!(
-                    "{} already holds files for texture set {}, which this replaces.",
-                    dir.display(),
-                    self.folder_set.trim()
-                ),
+            Confirm::ReplaceMod(_, dir, holds) => (
+                "Replace mod?",
+                format!("{} holds {holds}, which this replaces.", dir.display()),
                 "Replace",
             ),
             Confirm::DeleteStamp(name) => (
@@ -2070,7 +2222,7 @@ impl App {
                 self.wrote_to_decomp(result);
             }
             (Some(true), Confirm::SaveOver(dir)) => self.save_to(dir),
-            (Some(true), Confirm::OverwriteFolder(dir)) => self.write_folder(&dir),
+            (Some(true), Confirm::ReplaceMod(export, ..)) => self.write_mod(&export),
             (Some(true), Confirm::DeleteStamp(name)) => match self.library.delete(&name) {
                 Ok(()) => {
                     if self.placing.as_ref().is_some_and(|p| p.name == name) {
@@ -2304,31 +2456,77 @@ impl App {
         }
     }
 
-    fn export_set_dialog(&mut self, ctx: &egui::Context, mut name: String) {
-        let filled = !name.trim().is_empty();
-        let choice = modal(
-            ctx,
-            "Export new texture set",
-            "Choose folder…",
-            filled,
-            |ui| {
-                ui.label("A new texture set, based on this villager, with the steps to add it.");
-                ui.horizontal(|ui| {
-                    ui.label("Name");
-                    let field = ui.add(egui::TextEdit::singleline(&mut name).desired_width(200.0));
-                    focus_if_none(ui, &field);
-                    entered(ui, &field)
-                })
-                .inner
-            },
-        );
-        match choice {
-            Some(true) => {
-                self.folder_set = name;
-                self.export_to_folder();
+    fn villager_dialog(&mut self, ctx: &egui::Context, mut form: VillagerForm) {
+        let parsed = form.parse();
+        let choice = modal(ctx, "New villager", "Apply", parsed.is_ok(), |ui| {
+            ui.label(
+                "A villager the game doesn't have. It keeps this villager's clothes, \
+                 umbrella, house, and voice, and exports as a mod for modded builds.",
+            );
+            let mut enter = false;
+            egui::Grid::new("villager").num_columns(2).show(ui, |ui| {
+                let mut field = |ui: &mut egui::Ui, label: &str, text: &mut String, hover: &str| {
+                    ui.label(label).on_hover_text(hover);
+                    let response = ui.add(egui::TextEdit::singleline(text).desired_width(200.0));
+                    focus_if_none(ui, &response);
+                    enter |= entered(ui, &response);
+                    ui.end_row();
+                };
+                field(ui, "Name", &mut form.name, "Up to 8 characters");
+                field(ui, "Catchphrase", &mut form.catchphrase, "Up to 10 characters");
+                ui.label("Personality")
+                    .on_hover_text("Picks the villager's dialogue");
+                ui.horizontal_wrapped(|ui| {
+                    for p in mint_ac::Personality::ALL {
+                        ui.selectable_value(&mut form.personality, p, p.key());
+                    }
+                });
+                ui.end_row();
+                field(
+                    ui,
+                    "Mod name",
+                    &mut form.mod_name,
+                    "The mod's folder in the decomp's mods/, which its C names are made from",
+                );
+                field(
+                    ui,
+                    "Villager slot",
+                    &mut form.slot,
+                    &format!(
+                        "0 to {}, which fixes the villager's ID; once a save has met the villager, keep its mod in that slot",
+                        mint_ac::VillagerSlot::COUNT - 1
+                    ),
+                );
+            });
+            match &parsed {
+                Err(why) => {
+                    ui.colored_label(WARNING, why);
+                }
+                Ok(_) => {
+                    ui.label(" ");
+                }
             }
-            Some(false) => {}
-            None => self.dialog = Some(Dialog::ExportSet { name }),
+            enter
+        });
+        // The form as the dialog left it, edits this frame included.
+        match (choice, form.parse()) {
+            (Some(true), Ok(villager)) => {
+                let Some(doc) = &mut self.doc else { return };
+                let applied = doc.editor.edit(|p| {
+                    p.set_target_options(villager.with_options(&p.target().options));
+                    Ok::<_, std::convert::Infallible>(())
+                });
+                match applied {
+                    Ok(()) => self.tell(format!(
+                        "This project now makes new villager {}; File > Export mod writes it to the decomp",
+                        villager.name.as_str()
+                    )),
+                    Err(e) => match e {},
+                }
+            }
+            (Some(false), _) => {}
+            // Edits this frame made the form invalid: show why.
+            (Some(true), Err(_)) | (None, _) => self.dialog = Some(Dialog::Villager(form)),
         }
     }
 
@@ -2387,7 +2585,7 @@ impl eframe::App for App {
         if let Some(picker) = &mut self.picker
             && let Some(v) = picker.show(&ctx)
         {
-            self.replace(Replace::Import(v), &ctx);
+            self.replace(Replace::Import(Box::new(v)), &ctx);
         }
         while let Ok(why) = self.opener_failed.1.try_recv() {
             self.fail(why);

@@ -1,6 +1,6 @@
 //! Writes a project as decomp C sources: a model file (vertices, display
 //! lists, skeleton) and a texture file (palette, eye, mouth, and body
-//! textures), plus the villager table entry to paste.
+//! textures).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -13,13 +13,12 @@ use crate::gbi::VERTEX_CACHE;
 use crate::gx;
 use crate::{
     OPTION_MODEL, OPTION_TEXTURE_SET, SLOT_BODY, SLOT_CLOTHING, SLOT_EYES, SLOT_MOUTH, TARGET,
-    VillagerRef,
 };
 
 /// Most triangles one `gsSPNTrianglesInit_5b` group can count.
 const MAX_GROUP_TRIANGLES: usize = 128;
-const EYE_VARIANTS: usize = 8;
-const MOUTH_VARIANTS: usize = 6;
+pub(crate) const EYE_VARIANTS: usize = 8;
+pub(crate) const MOUTH_VARIANTS: usize = 6;
 const PALETTE_LEN: usize = 16;
 
 /// Child counts of the skeleton every villager model shares, in depth-first
@@ -156,114 +155,20 @@ impl TextureExport {
         &self.texture_c
     }
 
-    /// The declarations `src/data/npc/npc_draw_data.c` needs for the table
-    /// entry.
-    #[must_use]
-    pub fn table_externs(&self) -> String {
-        let mut out = String::new();
-        let _ = writeln!(out, "extern cKF_Skeleton_R_c cKF_bs_r_{};", self.model);
-        let _ = writeln!(out, "extern unsigned short {}[];", self.symbols.palette);
-        for n in self.symbols.all().skip(1) {
-            let _ = writeln!(out, "extern unsigned char {n}[];");
-        }
-        out
-    }
-
-    /// The `npc_draw_data_tbl` entry for the texture set. It copies the
-    /// model bank and the fields after the textures from `base`, a villager
-    /// on the same model, or leaves `MODEL_BANK` and comments to fill in
-    /// without one. `TEXTURE_BANK` is always left to replace with the new
-    /// texture set's object bank. A `base` on another model is an error.
-    pub fn table_entry(&self, base: Option<&VillagerRef>) -> Result<String, crate::WriteError> {
-        if let Some(b) = base.filter(|b| b.model != self.model) {
-            return Err(crate::WriteError::OtherModel {
-                texture_set: b.texture_set.clone(),
-                actual: b.model.clone(),
-                expected: self.model.clone(),
-            });
-        }
-        let list = |names: &[String], len: usize| {
-            (0..len)
-                .map(|i| names.get(i).map_or("NULL", String::as_str).to_owned())
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let (model_bank, texture_extra, extra) = match base {
-            Some(b) => (
-                b.fields.model_bank.clone(),
-                b.fields.texture_extra.join(", "),
-                b.fields.extra.join(", "),
-            ),
-            None => (
-                "MODEL_BANK".to_owned(),
-                "/* the base villager's remaining texture fields */".to_owned(),
-                "/* the base villager's remaining fields: scale, talk type, ... */".to_owned(),
-            ),
-        };
+    /// A villager table entry drawing the texture set on its model, enough
+    /// to import it again.
+    pub(crate) fn villager_ref(&self) -> crate::VillagerRef {
         let s = &self.symbols;
-        Ok(format!(
-            "    {{
-        {model_bank}, TEXTURE_BANK,
-        &cKF_bs_r_{},
-        {{ {}, {}, {{ {} }}, {{ {} }}, {texture_extra} }},
-        {extra}
-    }},
-",
-            self.model,
-            s.body,
-            s.palette,
-            list(&s.eyes, EYE_VARIANTS),
-            list(&s.mouths, MOUTH_VARIANTS),
-        ))
-    }
-
-    /// The files a folder export of texture set `set` writes into `dir`: its
-    /// source, and the notes for adding it to the decomp.
-    #[must_use]
-    pub fn folder_files(set: &str, dir: &std::path::Path) -> [std::path::PathBuf; 2] {
-        [
-            dir.join(format!("{set}.c")),
-            dir.join(format!("{set}_draw_data.txt")),
-        ]
-    }
-
-    /// Writes `<texture_set>.c`, and `<texture_set>_draw_data.txt` with the
-    /// rest of what a new texture set needs in the decomp, into `dir`,
-    /// returning their paths. [`crate::Decomp::write_texture_folder`] checks
-    /// the export against the model first.
-    pub(crate) fn write_to(
-        &self,
-        dir: &std::path::Path,
-        base: &VillagerRef,
-    ) -> Result<[std::path::PathBuf; 2], crate::WriteError> {
-        let set = &self.texture_set;
-        let io = |path: &std::path::Path| {
-            let path = path.to_owned();
-            move |e| crate::WriteError::Io(path, e)
-        };
-        std::fs::create_dir_all(dir).map_err(io(dir))?;
-        let [c, table] = Self::folder_files(set, dir);
-        let entry = self.table_entry(Some(base))?;
-        let notes = format!(
-            "// To add texture set {set} to the decomp:
-// 1. Copy {set}.c to src/data/npc/model/tex/{set}.c.
-// 2. List it in configure.py beside the other texture sets,
-//        Object(Matching, \"data/npc/model/tex/{set}.c\"),
-//    and add it to its module's link order with configure.py's
-//    link_order_callback (see the comment above it there).
-// 3. Add these declarations to src/data/npc/npc_draw_data.c:
-{}// 4. The game finds a villager's row in npc_draw_data_tbl by its NPC id, so
-//    replace the row of the villager this texture set is for with this
-//    one (adding a row would shift every later villager), replacing
-//    TEXTURE_BANK with the texture set's object bank:
-{}// 5. Build with `python configure.py --non-matching && ninja`.
-",
-            self.table_externs(),
-            entry
-        );
-        mint_core::file::write_atomic(&c, self.texture_c.as_bytes()).map_err(io(&c))?;
-        mint_core::file::write_atomic(&table, notes.as_bytes()).map_err(io(&table))?;
-        Ok([c, table])
+        crate::VillagerRef {
+            index: 0,
+            model: self.model.clone(),
+            texture_set: self.texture_set.clone(),
+            tmem: s.body.clone(),
+            palette: s.palette.clone(),
+            eyes: s.eyes.clone(),
+            mouths: s.mouths.clone(),
+            fields: crate::import::TableFields::default(),
+        }
     }
 }
 

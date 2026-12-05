@@ -101,21 +101,11 @@ fn canonical(p: &Project) -> Canonical {
 }
 
 /// Exports `project` and imports the result again.
-/// Parses one villager table entry.
-fn table_row(entry: &str) -> crate::VillagerRef {
-    let table = CFile::parse_str(
-        Path::new("table.c"),
-        &format!("aNPC_draw_data_c npc_draw_data_tbl[] = {{\n{entry}}};"),
-    )
-    .unwrap();
-    parse_villagers(&table).unwrap().remove(0)
-}
-
 fn reimport(project: &Project, pose_file: &CFile) -> Project {
     let out = export(project, "rt_1", "rt_1").unwrap();
     let model = CFile::parse_str(Path::new("rt_1.c"), &out.model_c).unwrap();
     let tex = CFile::parse_str(Path::new("rt_1_tex.c"), &out.textures.texture_c).unwrap();
-    let v = table_row(&out.textures.table_entry(None).unwrap());
+    let v = out.textures.villager_ref();
     build_project(&model, &tex, pose_file, &v).unwrap()
 }
 
@@ -236,18 +226,24 @@ fn prelude(
     )
 }
 
-/// The synthetic villager's table: one entry, texture set `t_1`.
-fn synthetic_table() -> String {
+/// The synthetic villager's row of the villager table, texture set `t_1`.
+fn synthetic_row() -> String {
     let eyes: Vec<String> = (1..=8).map(|k| format!("t_1_eye{k}_TA_tex_txt")).collect();
     let mouths: Vec<String> = (1..=6)
         .map(|k| format!("t_1_mouth{k}_TA_tex_txt"))
         .collect();
     format!(
-        "aNPC_draw_data_c npc_draw_data_tbl[] = {{
-            {{ 1, 2, &cKF_bs_r_t_1, {{ t_1_tmem_txt, t_1_pal, {{ {} }}, {{ {} }}, 0, 32, 128 }}, 0.009, 0 }},
-         }};",
+        "{{ 1, 2, &cKF_bs_r_t_1, {{ t_1_tmem_txt, t_1_pal, {{ {} }}, {{ {} }}, 0, 32, 128 }}, 0.009, 0 }},\n",
         eyes.join(", "),
         mouths.join(", ")
+    )
+}
+
+/// The synthetic villager's table: one entry, texture set `t_1`.
+fn synthetic_table() -> String {
+    format!(
+        "aNPC_draw_data_c npc_draw_data_tbl[] = {{\n{}}};",
+        synthetic_row()
     )
 }
 
@@ -332,7 +328,7 @@ fn synthetic() -> (CFile, CFile, CFile, CFile) {
     )
 }
 
-fn synthetic_project() -> (Project, CFile) {
+pub(crate) fn synthetic_project() -> (Project, CFile) {
     let (model, tex, table, pose) = synthetic();
     let v = parse_villagers(&table).unwrap().remove(0);
     (build_project(&model, &tex, &pose, &v).unwrap(), pose)
@@ -446,9 +442,240 @@ fn synthetic_decomp(project: &Project) -> (tempfile::TempDir, Decomp) {
         "src/data/npc/model/tex/t_1.c",
         &full.textures.texture_c,
     );
+    // The villager lists, shaped like the decomp's own, mod sections included.
+    let mods = |name: &str| {
+        format!(
+            "#define MOD_SECTION_{name}\n#include \"mods/villagers.inc\"\n#undef MOD_SECTION_{name}\n"
+        )
+    };
+    write_file(
+        dir.path(),
+        "src/data/npc/default_list.c",
+        &format!(
+            "#include \"m_npc.h\"\nmNpc_Default_Data_c npc_def_list[] = {{\n  {{ ITM_CLOTH026, 0x071b, 0x13 }},\n{}}};\n",
+            mods("DEFAULT")
+        ),
+    );
+    write_file(
+        dir.path(),
+        "src/data/npc/grow_list.c",
+        &format!(
+            "s8 npc_grow_list[] = {{\n  mNpc_GROW_STARTER,\n{}  mNpc_GROW_STARTER\n}};\nMOD_ASSERT_ARRAY_COUNT(npc_grow_list, ALL_NPC_NUM);\n",
+            mods("GROW")
+        ),
+    );
+    write_file(
+        dir.path(),
+        "src/data/npc/house_list.c",
+        &format!(
+            "mNpc_NpcHouseData_c npc_house_list[] = {{\n  {{ 1, 1, ITM_WALL13, ITM_CARPET22, 0x0226, 0x0227 }},\n{}}};\n",
+            mods("HOUSE")
+        ),
+    );
+    write_file(
+        dir.path(),
+        "src/game/m_name_table.c",
+        &format!(
+            "#include \"m_name_table.h\"\n\ns16 props_profile_table[] = {{ 0 }};\n\nu8 npc_looks_table[] = {{\n    mNpc_LOOKS_GRIM_MAN,\n{}}};\n\nstatic int f(void) {{ return 0; }}\n",
+            mods("LOOKS")
+        ),
+    );
     std::fs::create_dir_all(dir.path().join("build/GAFE01_00/include/assets/npc")).unwrap();
     let decomp = Decomp::open(dir.path(), "GAFE01_00").unwrap();
     (dir, decomp)
+}
+
+/// A new villager exports as a mod built from its base villager's rows,
+/// reusing the base's model until its geometry changes.
+#[test]
+fn new_villager_exports_as_a_mod() {
+    use crate::{GameText, ModName, NewVillager, Personality, VillagerSlot, WriteError};
+
+    let (dir, decomp) = synthetic_decomp(&synthetic_project().0);
+    let base = decomp.villagers().unwrap().remove(0);
+    let mut p = decomp.import(&base).unwrap();
+    assert!(matches!(
+        decomp.export_mod(&p),
+        Err(WriteError::NotNewVillager)
+    ));
+    assert_eq!(decomp.personality(&base).unwrap(), Personality::Cranky);
+    let villager = NewVillager {
+        mod_name: ModName::new("wolfcat").unwrap(),
+        slot: VillagerSlot::new(3).unwrap(),
+        name: GameText::new("name", "Wolfcat").unwrap(),
+        catchphrase: GameText::new("catchphrase", "rawr").unwrap(),
+        personality: Personality::Snooty,
+    };
+    p.set_target_options(villager.with_options(&p.target().options));
+
+    // Only a decomp with a mod loader builds mods; it documents them in
+    // mods/README.md.
+    assert!(matches!(
+        decomp.export_mod(&p),
+        Err(WriteError::NoModLoader(_))
+    ));
+    write_file(dir.path(), "tools/mods.py", "");
+    write_file(dir.path(), "mods/README.md", "# Mods\n");
+    // PAL builds leave mods out.
+    std::fs::create_dir_all(dir.path().join("build/GAFP01_00_en/include/assets/npc")).unwrap();
+    let pal = Decomp::open(dir.path(), "GAFP01_00_en");
+    assert!(matches!(
+        pal.map(|d| d.check_builds_mods()),
+        Ok(Err(WriteError::NoModsForVersion(v))) if v == "GAFP01_00_en"
+    ));
+    let export = decomp.export_mod(&p).unwrap();
+    assert_eq!(export.model(), "t_1");
+    // The base villager's row must be on the model the project records.
+    let mut elsewhere = p.clone();
+    let mut options = p.target().options.clone();
+    options.insert(crate::OPTION_MODEL.into(), "u_1".into());
+    elsewhere.set_target_options(options);
+    assert!(matches!(
+        decomp.export_mod(&elsewhere),
+        Err(WriteError::OtherModel { .. })
+    ));
+    let file = |e: &crate::ModExport, name: &str| {
+        crate::mods::files(e)
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, text)| text.clone())
+    };
+    assert_eq!(file(&export, "model.c"), None);
+    let json = file(&export, "villager.json").unwrap();
+    let villager_file: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let eyes: Vec<String> = (1..=8)
+        .map(|k| format!("mod_wolfcat_eye{k}_TA_tex_txt"))
+        .collect();
+    let mouths: Vec<String> = (1..=6)
+        .map(|k| format!("mod_wolfcat_mouth{k}_TA_tex_txt"))
+        .collect();
+    assert_eq!(
+        villager_file,
+        serde_json::json!({
+            "comment": "Generated by mint-rabbit. Exporting its project again replaces this folder.",
+            "slot": 3,
+            "name": "Wolfcat",
+            "catchphrase": "rawr",
+            "personality": "snooty",
+            "grow": "starter",
+            "default": { "cloth": "ITM_CLOTH026", "umbrella": 19 },
+            "house": {
+                "type": 1, "palette": 1, "wall_id": "ITM_WALL13", "floor_id": "ITM_CARPET22",
+                "main_layer_id": 550, "secondary_layer_id": 551
+            },
+            "draw": {
+                "model_bank": 1,
+                "texture_bank": 2,
+                "model_skeleton": "cKF_bs_r_t_1",
+                "tex_data": {
+                    "texture": "mod_wolfcat_tmem_txt",
+                    "palette": "mod_wolfcat_pal",
+                    "eye_texture": eyes,
+                    "mouth_texture": mouths,
+                    "_40": 0, "_44": 32, "_48": 128
+                },
+                // The base row gives the first two; C zeroes the rest.
+                "scale": 0.009, "talk_type": 0, "species_sub_idx": 0, "umbrella_type": 0,
+                "eye_height": 0, "_5F": 0, "_60": 0, "voice_type": 0, "col_radius": 0,
+                "col_height": 0, "accessory_type": 0, "accessory_joint": 0
+            }
+        })
+    );
+    assert!(
+        file(&export, "textures.c")
+            .unwrap()
+            .contains("mod_wolfcat_pal[]")
+    );
+
+    // Written, and written again over the earlier export, which the check
+    // describes.
+    assert_eq!(decomp.check_mod(&export).unwrap(), None);
+    let written = decomp.write_mod(&export).unwrap();
+    assert_eq!(written, dir.path().join("mods/wolfcat"));
+    assert_eq!(
+        std::fs::read_to_string(written.join("villager.json")).unwrap(),
+        json
+    );
+    assert_eq!(
+        decomp.check_mod(&export).unwrap().as_deref(),
+        Some("villager Wolfcat in slot 3")
+    );
+    std::fs::write(written.join("stale.c"), "").unwrap();
+    decomp.write_mod(&export).unwrap();
+    assert!(!written.join("stale.c").exists());
+
+    // An export interrupted after setting the earlier one aside gets it back
+    // before replacing it.
+    let aside = dir.path().join("mods/.wolfcat.old");
+    std::fs::rename(&written, &aside).unwrap();
+    assert!(decomp.check_mod(&export).unwrap().is_some());
+    decomp.write_mod(&export).unwrap();
+    assert!(written.join("villager.json").is_file() && !aside.exists());
+
+    // Edited geometry draws the villager on a model of its own.
+    let mut model = p.model().clone();
+    let moved = model.node(mint_core::NodeId(0)).transform.translation + glam::Vec3::X;
+    model.node_mut(mint_core::NodeId(0)).transform.translation = moved;
+    let edited = variant_of(&p, crate::TARGET, p.palette().clone(), model);
+    let mut edited = edited;
+    edited.set_target_options(p.target().options.clone());
+    let own = decomp.export_mod(&edited).unwrap();
+    assert_eq!(own.model(), "mod_wolfcat");
+    assert!(
+        file(&own, "model.c")
+            .unwrap()
+            .contains("cKF_bs_r_mod_wolfcat = {")
+    );
+    assert!(
+        file(&own, "villager.json")
+            .unwrap()
+            .contains("\"model_skeleton\": \"cKF_bs_r_mod_wolfcat\"")
+    );
+
+    // Another mod's slot, also through a link as the build follows, and a
+    // folder mint-rabbit didn't write, are refused.
+    write_file(
+        dir.path(),
+        "elsewhere/other/villager.json",
+        "{ \"slot\": 3, \"name\": \"Other\" }",
+    );
+    std::os::unix::fs::symlink(
+        dir.path().join("elsewhere/other"),
+        dir.path().join("mods/other"),
+    )
+    .unwrap();
+    assert!(matches!(
+        decomp.write_mod(&export),
+        Err(WriteError::SlotTaken { slot: 3, by }) if by == "other"
+    ));
+    std::fs::remove_file(dir.path().join("mods/other")).unwrap();
+    // So is exporting while another mod's villager file isn't valid, since
+    // the slot it takes is unknown.
+    write_file(dir.path(), "mods/broken/villager.json", "{ \"slot\": ");
+    assert!(matches!(
+        decomp.write_mod(&export),
+        Err(WriteError::BadModFile(path, _)) if path.ends_with("broken/villager.json")
+    ));
+    std::fs::remove_dir_all(dir.path().join("mods/broken")).unwrap();
+    // A mod folder that is a link isn't replaced.
+    let kept = dir.path().join("elsewhere/wolfcat");
+    std::fs::rename(&written, &kept).unwrap();
+    std::os::unix::fs::symlink(&kept, &written).unwrap();
+    assert!(matches!(
+        decomp.write_mod(&export),
+        Err(WriteError::ModIsLink(path)) if path == written
+    ));
+    std::fs::remove_file(&written).unwrap();
+    std::fs::rename(&kept, &written).unwrap();
+    std::fs::write(
+        written.join("villager.json"),
+        "{ \"slot\": 3, \"name\": \"Wolfcat\" }",
+    )
+    .unwrap();
+    assert!(matches!(
+        decomp.write_mod(&export),
+        Err(WriteError::NotOurMod(path)) if path == written
+    ));
 }
 
 /// A texture-only export replaces an existing texture set's source in a
@@ -486,36 +713,6 @@ fn texture_export_replaces_a_texture_set_in_the_decomp() {
     let v = decomp.villagers().unwrap().remove(0);
     let again = decomp.import(&v).unwrap();
     assert_eq!(again.variant(r).rasterize(), p.variant(r).rasterize());
-
-    // A folder export for a new texture set is checked against the base
-    // villager's model too.
-    let folder = tempfile::tempdir().unwrap();
-    let new_set = export_textures(&p, "t_9").unwrap();
-    let [c, notes] = decomp
-        .write_texture_folder(&new_set, "t_1", folder.path())
-        .unwrap();
-    assert_eq!(std::fs::read_to_string(c).unwrap(), new_set.texture_c);
-    assert!(
-        std::fs::read_to_string(notes)
-            .unwrap()
-            .contains("t_9_tmem_txt")
-    );
-    assert!(matches!(
-        decomp.write_texture_folder(&painted, "t_1", folder.path()),
-        Err(WriteError::Exists(set, _)) if set == "t_1"
-    ));
-    let mut shrunk = new_set.clone();
-    shrunk.texture_sizes[0].1 /= 2;
-    assert!(matches!(
-        decomp.write_texture_folder(&shrunk, "t_1", folder.path()),
-        Err(WriteError::TextureSizes { .. })
-    ));
-
-    // A new villager's entry copies the base's settings.
-    let entry = painted.table_entry(Some(&v)).unwrap();
-    assert!(entry.contains("1, TEXTURE_BANK"), "{entry}");
-    assert!(entry.contains("0, 32, 128 }"), "{entry}");
-    assert!(entry.contains("0.009, 0"), "{entry}");
 
     let mut renamed = painted.clone();
     renamed.texture_set = "t_2".into();
@@ -909,11 +1106,11 @@ fn every_built_villager_round_trips() {
                 let loaded = mint_core::file::load(dir.path()).unwrap().project;
                 assert!(loaded == p, "{} changed in save and load", v.texture_set);
                 // Its texture-only export could replace its own source, and
-                // a table entry based on it parses back to the same row.
+                // a new villager could take the rest of its draw row.
                 let textures = crate::export_textures(&p, &v.texture_set).unwrap();
-                let mut row = table_row(&textures.table_entry(Some(&v)).unwrap());
-                row.index = v.index;
-                assert_eq!(row, v, "{}", v.texture_set);
+                decomp
+                    .draw_row(&textures, &v)
+                    .unwrap_or_else(|e| panic!("{}: {e}", v.texture_set));
                 decomp
                     .check_texture_set(&textures)
                     .unwrap_or_else(|e| panic!("{}: {e}", v.texture_set));

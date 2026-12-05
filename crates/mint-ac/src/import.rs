@@ -22,13 +22,13 @@ use crate::{
 
 /// The animation whose first frame poses imported models.
 const POSE_ANIMATION: &str = "cKF_ba_r_npc_1_wait1";
-const POSE_FILE: &str = "src/data/npc/npc_1_wait1.c";
-const DRAW_DATA_FILE: &str = "src/data/npc/npc_draw_data.c";
-const DRAW_DATA_TABLE: &str = "npc_draw_data_tbl";
+pub(crate) const POSE_FILE: &str = "src/data/npc/npc_1_wait1.c";
+pub(crate) const DRAW_DATA_FILE: &str = "src/data/npc/npc_draw_data.c";
+pub(crate) const DRAW_DATA_TABLE: &str = "npc_draw_data_tbl";
 /// How each villager joins a town, in villager table order.
-const GROW_FILE: &str = "src/data/npc/grow_list.c";
-const GROW_LIST: &str = "npc_grow_list";
-const GROW_ISLANDER: &str = "mNpc_GROW_ISLANDER";
+pub(crate) const GROW_FILE: &str = "src/data/npc/grow_list.c";
+pub(crate) const GROW_LIST: &str = "npc_grow_list";
+pub(crate) const GROW_ISLANDER: &str = "mNpc_GROW_ISLANDER";
 /// The placeholder model of unused villager table entries.
 const UNUSED_MODEL: &str = "end_1";
 /// Species by model prefix (`cat` of `cat_1`).
@@ -123,10 +123,32 @@ pub enum WriteError {
         expected: Vec<(Slot, UVec2)>,
         actual: Vec<(Slot, UVec2)>,
     },
+    #[error(transparent)]
+    Export(#[from] crate::ExportError),
+    #[error(transparent)]
+    Villager(#[from] crate::VillagerError),
+    #[error("the project changes a villager the game has; only a new villager exports as a mod")]
+    NotNewVillager,
+    #[error("texture set {0} is not a villager's, so a new villager can't be based on it")]
+    BaseNotVillager(String),
     #[error(
-        "texture set {0} already exists at {1}; replace it in place with write_texture_set, or choose a new name"
+        "villager slot {slot} is taken by mod {by}; choose another slot, or delete mods/{by} if it is an earlier export of this villager"
     )]
-    Exists(String, PathBuf),
+    SlotTaken { slot: u8, by: String },
+    #[error("{0} has no mod loader (tools/mods.py) to build mods; use a decomp that has one")]
+    NoModLoader(PathBuf),
+    #[error(
+        "{0} is a link, which exporting would replace with a folder; remove the link, or choose another mod name"
+    )]
+    ModIsLink(PathBuf),
+    #[error("{0} isn't a villager file the decomp's mod loader reads ({1}); fix or remove it")]
+    BadModFile(PathBuf, String),
+    #[error("{0} builds don't include mods; use another game version, such as GAFE01_00")]
+    NoModsForVersion(String),
+    #[error(
+        "{0} wasn't written by mint-rabbit, so exporting won't replace it; choose another mod name"
+    )]
+    NotOurMod(PathBuf),
     #[error(
         "texture set {texture_set} is drawn on model {actual}, but the project's model is {expected}"
     )]
@@ -184,17 +206,18 @@ pub struct VillagerRef {
     pub model: String,
     /// Texture set name, such as `cat_2`.
     pub texture_set: String,
-    tmem: String,
-    palette: String,
-    eyes: Vec<String>,
-    mouths: Vec<String>,
+    pub(crate) tmem: String,
+    pub(crate) palette: String,
+    pub(crate) eyes: Vec<String>,
+    pub(crate) mouths: Vec<String>,
     pub(crate) fields: TableFields,
 }
 
 /// The parts of a villager table entry besides its model and textures, as C.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TableFields {
     pub model_bank: String,
+    pub texture_bank: String,
     /// Texture data fields after the mouth list.
     pub texture_extra: Vec<String>,
     /// Entry fields after the texture data: scale, talk type, and so on.
@@ -246,6 +269,12 @@ impl Decomp {
         &self.root
     }
 
+    /// The game version the checkout is built for, such as `GAFE01_00`.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
     fn build_include(&self) -> PathBuf {
         self.root.join("build").join(&self.version).join("include")
     }
@@ -254,7 +283,7 @@ impl Decomp {
         vec![self.build_include(), self.root.join("include")]
     }
 
-    fn read(&self, rel: impl AsRef<Path>) -> Result<CFile, ImportError> {
+    pub(crate) fn read(&self, rel: impl AsRef<Path>) -> Result<CFile, ImportError> {
         Ok(CFile::read(&self.root.join(rel), &self.include_dirs())?)
     }
 
@@ -354,35 +383,6 @@ impl Decomp {
         }
     }
 
-    /// Writes `export` as a new texture set into folder `dir`, with the table
-    /// entry and steps for adding it to the decomp, based on the row of
-    /// texture set `base` (the villager it replaces). The export's name must
-    /// not already be a texture set in the decomp, and the base must be on
-    /// the export's model, whose loads the textures must match. Returns the
-    /// paths written.
-    pub fn write_texture_folder(
-        &self,
-        export: &TextureExport,
-        base: &str,
-        dir: &Path,
-    ) -> Result<[PathBuf; 2], WriteError> {
-        let existing = self.root.join(Self::texture_path(&export.texture_set));
-        // Anything at that path counts, a dangling link included.
-        if std::fs::symlink_metadata(&existing).is_ok() {
-            return Err(WriteError::Exists(export.texture_set.clone(), existing));
-        }
-        let v = self.villager(base)?;
-        if v.model != export.model {
-            return Err(WriteError::OtherModel {
-                texture_set: v.texture_set,
-                actual: v.model,
-                expected: export.model.clone(),
-            });
-        }
-        self.check_sizes(export, &v)?;
-        export.write_to(dir, &v)
-    }
-
     /// Replaces the source of an existing texture set with `export`, after
     /// [`Self::check_texture_set`], so the next build draws that villager
     /// with the exported textures. Returns the path written.
@@ -479,14 +479,14 @@ impl Decomp {
     }
 }
 
-fn malformed(file: &CFile, problem: impl Into<String>) -> ImportError {
+pub(crate) fn malformed(file: &CFile, problem: impl Into<String>) -> ImportError {
     ImportError::Malformed {
         file: file.path.clone(),
         problem: problem.into(),
     }
 }
 
-fn ident_list(init: &Init) -> Option<Vec<String>> {
+pub(crate) fn ident_list(init: &Init) -> Option<Vec<String>> {
     init.as_list()?
         .iter()
         .map(|i| i.as_expr()?.as_ident().map(str::to_owned))
@@ -541,6 +541,10 @@ pub(crate) fn parse_villagers(file: &CFile) -> Result<Vec<VillagerRef>, ImportEr
             mouths: names(3)?,
             fields: TableFields {
                 model_bank: fields[0].to_string(),
+                texture_bank: fields
+                    .get(1)
+                    .ok_or_else(|| bad("entry has no texture bank"))?
+                    .to_string(),
                 texture_extra: c(tex.get(4..).unwrap_or_default()),
                 extra: c(fields.get(4..).unwrap_or_default()),
             },

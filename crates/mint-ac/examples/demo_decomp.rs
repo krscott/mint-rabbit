@@ -348,16 +348,43 @@ fn main() {
         "src/data/npc/model/tex/demo_1.c",
         export.textures.texture_c(),
     );
+    // The one villager's row: banks, skeleton, textures, and the settings
+    // after them, which the demo doesn't read.
+    let eyes: Vec<String> = (1..=8)
+        .map(|k| format!("demo_1_eye{k}_TA_tex_txt"))
+        .collect();
+    let mouths: Vec<String> = (1..=6)
+        .map(|k| format!("demo_1_mouth{k}_TA_tex_txt"))
+        .collect();
     save(
         "src/data/npc/npc_draw_data.c",
         &format!(
-            "extern aNPC_draw_data_c npc_draw_data_tbl[] = {{\n{}}};\n",
-            export.textures.table_entry(None).unwrap()
+            "extern aNPC_draw_data_c npc_draw_data_tbl[] = {{\n    {{ 0, 0, &cKF_bs_r_demo_1, {{ demo_1_tmem_txt, demo_1_pal, {{ {} }}, {{ {} }}, 0, 0, 0 }}, 0.01 }},\n}};\n",
+            eyes.join(", "),
+            mouths.join(", ")
         ),
     );
     save(
         "src/data/npc/grow_list.c",
         "s8 npc_grow_list[] = { mNpc_GROW_STARTER };\n",
+    );
+    // The rest of the villager lists, which a new villager takes rows from,
+    // and the mod loader that would build one.
+    save(
+        "src/data/npc/default_list.c",
+        "mNpc_Default_Data_c npc_def_list[] = { { ITM_CLOTH003, 0x0025, 0x00 } };\n",
+    );
+    save(
+        "src/data/npc/house_list.c",
+        "mNpc_NpcHouseData_c npc_house_list[] = { { 1, 1, ITM_WALL13, ITM_CARPET22, 0, 0 } };\n",
+    );
+    save(
+        "src/game/m_name_table.c",
+        "u8 npc_looks_table[] = { mNpc_LOOKS_BOY };\n",
+    );
+    save(
+        "tools/mods.py",
+        "# Stands in for the decomp's mod loader, which builds mods/.\n",
     );
     // The idle pose, all fixed values: the root translation, then each
     // joint's x, y, z rotation in tenths of a degree; only the head turns.

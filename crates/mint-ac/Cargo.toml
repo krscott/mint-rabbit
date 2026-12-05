@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 glam = "0.34.3"
 mint-core = { version = "0.1.0", path = "../mint-core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 thiserror = "2.0.21"
 
 [lints]

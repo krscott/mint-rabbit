@@ -8,6 +8,8 @@ mod export;
 mod gbi;
 mod gx;
 mod import;
+mod mods;
+mod villager;
 
 pub use disc::NamesError;
 pub use export::{
@@ -17,6 +19,11 @@ pub use export::{
 /// The color the game shows for a palette entry.
 pub use gx::quantize_rgb5a3 as quantize_color;
 pub use import::{Decomp, ImportError, VillagerRef, WriteError};
+pub use mods::{ModExport, check_slot};
+pub use villager::{
+    GameText, ModName, NewVillager, OPTION_CATCHPHRASE, OPTION_MOD, OPTION_NAME,
+    OPTION_PERSONALITY, OPTION_SLOT, Personality, VillagerError, VillagerSlot,
+};
 
 #[cfg(test)]
 mod roundtrip;

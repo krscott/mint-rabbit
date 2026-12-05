@@ -2,10 +2,13 @@
 //! top-level `name = initializer;` declarations whose initializers are
 //! brace lists of constant expressions and macro calls.
 //!
-//! The only directive accepted is a plain `#include "file"`; any other is a
-//! syntax error. Included `.inc` files are spliced in, since that is how the
-//! decomp pulls extracted asset data into its sources; other includes are
-//! headers the reader does not need.
+//! The only directives accepted are a plain `#include "file"` and the mods'
+//! rows: `#include "mods/villagers.inc"` between `#define MOD_SECTION_<table>`
+//! and `#undef MOD_SECTION_<table>`. The reader skips those, since it reads
+//! the original game's tables, and the build generates the rows. Any other
+//! directive is a syntax error. Included `.inc` files are spliced in, since
+//! that is how the decomp pulls extracted asset data into its sources; other
+//! includes are headers the reader does not need.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -347,33 +350,22 @@ fn tokenize(
             i += 1;
             continue;
         }
-        if c == b'#' && at_line_start {
+        if at_line_start && c == b'#' {
             let end = text[i..].find('\n').map_or(bytes.len(), |n| i + n);
-            let name = include_name(&text[i + 1..end]).ok_or_else(|| {
-                syntax(
-                    line,
-                    format!(
-                        "unsupported directive {:?}; asset sources may only use #include \"file\"",
-                        text[i..end].trim()
-                    ),
-                )
-            })?;
-            // Only extracted asset data (.inc) is spliced in; headers declare
-            // types and macros the reader does not need.
-            if Path::new(name)
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("inc"))
-            {
-                let found = include_dirs
-                    .iter()
-                    .map(|d| d.join(name))
-                    .find(|p| p.is_file())
-                    .ok_or_else(|| CError::MissingInclude {
-                        path: path.clone(),
+            match Directive::parse(&text[i + 1..end]) {
+                Some(Directive::Include(name)) => {
+                    splice_include(name, &path, line, include_dirs, files, out)?;
+                }
+                Some(Directive::Mods) => {}
+                None => {
+                    return Err(syntax(
                         line,
-                        name: name.to_owned(),
-                    })?;
-                tokenize_file(&found, include_dirs, files, out)?;
+                        format!(
+                            "unsupported directive {:?}; asset sources may only use #include \"file\" and the mods' rows",
+                            text[i..end].trim()
+                        ),
+                    ));
+                }
             }
             i = end;
             continue;
@@ -436,6 +428,71 @@ fn tokenize(
         out.push(Token { tok, file, line });
     }
     Ok(())
+}
+
+/// Splices in the `.inc` file `name`, which `path` includes at `line`. Other
+/// includes are headers, which declare types and macros the reader does not
+/// need.
+fn splice_include(
+    name: &str,
+    path: &Path,
+    line: u32,
+    include_dirs: &[PathBuf],
+    files: &mut Vec<PathBuf>,
+    out: &mut Vec<Token>,
+) -> Result<(), CError> {
+    if !Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("inc"))
+    {
+        return Ok(());
+    }
+    let found = include_dirs
+        .iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+        .ok_or_else(|| CError::MissingInclude {
+            path: path.to_owned(),
+            line,
+            name: name.to_owned(),
+        })?;
+    tokenize_file(&found, include_dirs, files, out)
+}
+
+/// The file the decomp's build generates the mod villagers' rows into.
+const MOD_ROWS_FILE: &str = "mods/villagers.inc";
+
+enum Directive<'a> {
+    Include(&'a str),
+    /// Including the mods' rows, or picking their table, which the reader
+    /// skips.
+    Mods,
+}
+
+impl<'a> Directive<'a> {
+    /// The directive of a line (the text after `#`), or `None` for one the
+    /// reader doesn't accept.
+    fn parse(line: &'a str) -> Option<Self> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["define" | "undef", name] if is_mod_section(name) => Some(Self::Mods),
+            _ => match include_name(line)? {
+                MOD_ROWS_FILE => Some(Self::Mods),
+                name => Some(Self::Include(name)),
+            },
+        }
+    }
+}
+
+/// Whether `name` is a `MOD_SECTION_<table>` macro, which picks a table's
+/// rows from the mods' rows.
+fn is_mod_section(name: &str) -> bool {
+    name.strip_prefix("MOD_SECTION_").is_some_and(|table| {
+        !table.is_empty()
+            && table
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    })
 }
 
 /// The file named by a directive line (the text after `#`) of exactly the
@@ -763,6 +820,36 @@ mod tests {
             );
         }
         assert!(CFile::parse_str(Path::new("t.c"), "# include \"c_keyframe.h\"\n").is_ok());
+    }
+
+    #[test]
+    fn reads_original_tables_past_the_mods_rows() {
+        // The rows file doesn't exist here, as in a checkout that hasn't
+        // built.
+        let file = parse(
+            "s8 grow[] = {
+                1,
+            #define MOD_SECTION_GROW
+            #include \"mods/villagers.inc\"
+            #undef MOD_SECTION_GROW
+                2,
+            };
+            MOD_ASSERT_ARRAY_COUNT(grow, ALL_NPC_NUM);",
+        );
+        assert_eq!(file.get("grow").unwrap().init.as_ints(), Some(vec![1, 2]));
+        for text in [
+            "#if MOD_VILLAGER_NUM > 0\n#endif\n",
+            "#define MOD_SECTION_GROW 1\n",
+            "#define MOD_SECTION_\n",
+            "#define MOD_SECTION_grow\n",
+            "#include \"mods/villagers.inc\" /* rows */\n",
+        ] {
+            let err = CFile::parse_str(Path::new("t.c"), text).unwrap_err();
+            assert!(
+                err.to_string().contains("unsupported directive"),
+                "{text:?}: {err}"
+            );
+        }
     }
 
     #[test]
