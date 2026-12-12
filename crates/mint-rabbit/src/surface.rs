@@ -41,7 +41,7 @@ pub struct Surface {
     /// Whether the view samples textures smoothly, which moves cutout edges.
     smooth: bool,
     /// Per triangle, its material and UV island.
-    triangles: Arc<[(usize, usize)]>,
+    triangles: Vec<(usize, usize)>,
 }
 
 impl Surface {
@@ -57,17 +57,6 @@ impl Surface {
             triangles: materials.into_iter().zip(islands).collect(),
             scene,
             smooth,
-        }
-    }
-
-    /// The surface of `scene`, which poses the same triangles as this one's
-    /// with other texture pixels, keeping its islands.
-    pub fn with_scene(&self, scene: Arc<SceneData>, smooth: bool) -> Self {
-        debug_assert_eq!(scene.mesh.vertices.len(), self.triangles.len() * 3);
-        Self {
-            scene,
-            smooth,
-            triangles: self.triangles.clone(),
         }
     }
 
@@ -276,13 +265,22 @@ pub(crate) mod tests {
     /// A triangle corner at `position` with UV coordinate `uv`.
     pub(crate) type C = ([f32; 3], [f32; 2]);
 
-    /// A project with one 8x4 texture of colors 0 (clear) and 1 (opaque),
-    /// clear in its left half, and one material per entry of `materials`,
-    /// drawing `triangles` as `(material, corners)`.
+    /// The surface of [`project`]`(materials, triangles)`.
     pub(crate) fn surface(
         materials: &[(Wrap, AlphaMode, bool)],
         triangles: &[(u32, [C; 3])],
     ) -> Surface {
+        let scene = Arc::new(SceneData::new(&project(materials, triangles), &[0], 0));
+        Surface::new(scene, false)
+    }
+
+    /// A project with one 8x4 texture of colors 0 (clear) and 1 (opaque),
+    /// clear in its left half, and one material per entry of `materials`,
+    /// drawing `triangles` as `(material, corners)`.
+    pub(crate) fn project(
+        materials: &[(Wrap, AlphaMode, bool)],
+        triangles: &[(u32, [C; 3])],
+    ) -> Project {
         let mut model = Model::new("root", Transform::default());
         let mut vertices = Vec::new();
         let mut tris = Vec::new();
@@ -319,7 +317,7 @@ pub(crate) mod tests {
             [Variant::imported("1", img)],
         )
         .unwrap();
-        let project = Project::new(
+        Project::new(
             mint_core::ExportTarget::new("test"),
             Palette::from_colors([Rgba8::new(0, 0, 0, 0), Rgba8::new(255, 255, 255, 255)]).unwrap(),
             model,
@@ -336,9 +334,7 @@ pub(crate) mod tests {
                 .collect(),
             Pose::default(),
         )
-        .unwrap();
-        let scene = Arc::new(SceneData::new(&project, &[0], 0));
-        Surface::new(scene, false)
+        .unwrap()
     }
 
     pub(crate) const OPAQUE: (Wrap, AlphaMode, bool) = (Wrap::Clamp, AlphaMode::Opaque, false);

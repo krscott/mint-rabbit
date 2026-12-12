@@ -161,7 +161,7 @@ impl Doc {
         let surface = &self.surface;
         let stale = !Arc::ptr_eq(surface.scene(), &self.scene) || surface.smooth() != smooth;
         if stale && !dragging {
-            self.surface = surface.with_scene(self.scene.clone(), smooth);
+            self.surface = Surface::new(self.scene.clone(), smooth);
         }
     }
 
@@ -2624,5 +2624,31 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Vec3;
+
+    use super::*;
+    use crate::surface::tests::{OPAQUE, project, square};
+
+    /// A model file read can change the triangles; the surface must follow.
+    #[test]
+    fn surface_follows_changed_geometry() {
+        let one = square(0, 0.0, 0.0, [0.0, 0.0], [1.0, 1.0]);
+        let mut doc = Doc::new(project(&[OPAQUE], &one), None, None, 0, false);
+        let two = [one, square(0, 2.0, 0.0, [0.0, 0.0], [1.0, 1.0])].concat();
+        let meshes = project(&[OPAQUE], &two)
+            .model()
+            .nodes()
+            .iter()
+            .map(|n| n.mesh.clone())
+            .collect();
+        doc.editor.edit(|p| p.set_meshes(meshes)).unwrap();
+        doc.refresh_scene(&mut 0, false, false);
+        let hit = doc.surface.hit(Vec3::new(2.5, 0.5, 5.0), Vec3::NEG_Z, 10.0);
+        assert!(hit.is_some());
     }
 }
