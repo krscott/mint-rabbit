@@ -157,6 +157,9 @@ The decomp recipes take an ac-decomp checkout as PATH, which defaults to
   checks that each texture and model export could replace its source in the
   decomp, and reads the villager names from the disc image when there is an
   uncompressed one; it needs a built checkout.
+- `just ingame-decomp [PATH]` and `just ingame STARTER...` build a scratch
+  copy of a decomp with your exports and play it in Dolphin; see
+  [docs/in-game-testing.md](docs/in-game-testing.md).
 - `just snapshot [PATH]` renders the first villager of a decomp (the demo
   when neither is given) offscreen to `target/model-view.png`; it needs a
   GPU.

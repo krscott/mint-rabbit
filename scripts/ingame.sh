@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Builds a scratch copy of an ac-decomp checkout and plays it in Dolphin.
+# See docs/in-game-testing.md.
+set -euo pipefail
+shopt -s failglob extglob
+
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root="$repo/target/ingame"
+decomp="$root/decomp"
+disc="$root/disc"
+user="$root/user"
+version=GAFE01_00
+
+usage() {
+    cat <<EOF
+Usage: $0 decomp [DECOMP]
+       $0 build [STARTER...]
+       $0 play
+
+decomp  Clone DECOMP (default: \$MINT_AC_DECOMP) to target/ingame/decomp,
+        replacing any earlier copy, with its extracted orig/$version linked in.
+build   Build that copy as non-matching, with --starters STARTER,... when
+        given, and put the build on a copy of the disc in target/ingame/disc.
+play    Start Dolphin on that disc, with its user folder in target/ingame/user.
+EOF
+}
+
+fatal_usage() {
+    if (($# > 0)); then
+        printf '%s\n\n' "$*" >&2
+    fi
+    usage >&2
+    exit 2
+}
+
+fatal() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+print_command() {
+    printf 'command --'
+    printf ' %q' "$@"
+    printf '\n'
+}
+
+# The bin directory of Dolphin from this flake's nixpkgs.
+dolphin_bin() {
+    local out
+    out=$(nix build --no-link --print-out-paths --inputs-from "$repo" nixpkgs#dolphin-emu)
+    printf '%s\n' "${out%%$'\n'*}/bin"
+}
+
+cmd_decomp() {
+    (($# <= 1)) || fatal_usage "decomp takes one checkout"
+    local src=${1:-${MINT_AC_DECOMP:-}}
+    [[ -n $src ]] || fatal_usage "pass an ac-decomp checkout, or set MINT_AC_DECOMP to one"
+    src=$(realpath -- "$src")
+    [[ -d $src/orig/$version/sys ]] ||
+        fatal "$src/orig/$version has no extracted disc; run python configure.py && ninja pre-compile there first"
+    if [[ -n $(git -C "$src" status --porcelain) ]]; then
+        printf 'note: the copy is of HEAD; uncommitted changes in %s are left out\n' "$src" >&2
+    fi
+    rm -rf -- "$decomp"
+    mkdir -p -- "$root"
+    git clone --quiet -- "$src" "$decomp"
+    rm -rf -- "$decomp/orig/$version"
+    ln -s -- "$src/orig/$version" "$decomp/orig/$version"
+    # The app reads the assets that pre-compile extracts.
+    (
+        cd -- "$decomp"
+        set -x
+        nix develop --command bash -c 'just configure "$@" && ninja pre-compile' bash --version "$version" --non-matching
+    )
+    printf 'Open %s in mint-rabbit (--decomp or File > Open decomp...) and export there.\n' "$decomp"
+}
+
+cmd_build() {
+    [[ -d $decomp ]] || fatal "no scratch decomp; run: $0 decomp [DECOMP]"
+    local configure=(--version "$version" --non-matching)
+    if (($# > 0)); then
+        local IFS=,
+        configure+=(--starters "$*")
+    fi
+    (
+        cd -- "$decomp"
+        set -x
+        nix develop --command bash -c 'just configure "$@" && just build' bash "${configure[@]}"
+    )
+
+    local bin images
+    bin=$(dolphin_bin)
+    if [[ ! -f $disc/sys/main.dol ]]; then
+        shopt -u failglob
+        shopt -s nullglob
+        images=("$decomp/orig/$version"/*.@(iso|gcm|ciso|gcz|rvz))
+        shopt -u nullglob
+        shopt -s failglob
+        ((${#images[@]} == 1)) || fatal "expected one disc image in $decomp/orig/$version, found ${#images[@]}"
+        rm -rf -- "$disc"
+        "$bin/dolphin-tool" extract --quiet --input "${images[0]}" --output "$disc"
+    fi
+    cp -- "$decomp/build/$version/static.dol" "$disc/sys/main.dol"
+    cp -- "$decomp/build/$version/foresta/foresta.rel.szs" "$disc/files/foresta.rel.szs"
+    printf 'Built %s\n' "$disc"
+}
+
+cmd_play() {
+    (($# == 0)) || fatal_usage "play takes no arguments"
+    [[ -f $disc/sys/main.dol ]] || fatal "no disc; run: $0 build [STARTER...]"
+    local bin
+    bin=$(dolphin_bin)
+    mkdir -p -- "$user/Config"
+    cp -- "$repo/scripts/ingame/Dolphin.ini" "$repo/scripts/ingame/GCPadNew.ini" "$user/Config/"
+    local cmd=("$bin/dolphin-emu" "--user=$user" --batch "--exec=$disc/sys/main.dol")
+    print_command "${cmd[@]}" >&2
+    exec "${cmd[@]}"
+}
+
+(($# > 0)) || fatal_usage
+case $1 in
+-h | --help) usage ;;
+decomp | build | play)
+    sub=$1
+    shift
+    "cmd_$sub" "$@"
+    ;;
+*) fatal_usage "unknown command: $1" ;;
+esac

@@ -57,6 +57,15 @@ snapshot decomp=env("MINT_AC_DECOMP", ""):
     export MINT_AC_DECOMP MINT_SNAPSHOT
     cargo test --locked -p mint-rabbit -- --ignored model_view_snapshot
 
+# Copy DECOMP (default: $MINT_AC_DECOMP) to target/ingame/decomp for an in-game check; see docs/in-game-testing.md.
+ingame-decomp decomp=env("MINT_AC_DECOMP", ""):
+    scripts/ingame.sh decomp "$1"
+
+# Build target/ingame/decomp with STARTERs as a new town's villagers and play it in Dolphin.
+ingame *starters:
+    scripts/ingame.sh build "$@"
+    scripts/ingame.sh play
+
 clippy:
     cargo clippy --locked --workspace --all-targets -- -D warnings
 

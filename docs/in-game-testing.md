@@ -1,0 +1,75 @@
+# In-game testing
+
+How to see an export in the game: build a scratch copy of the decomp with
+the export in it, and play it in Dolphin in a new town whose first villagers
+are the ones being checked.
+
+## Needs
+
+- An ac-decomp checkout with the mod loader and `--starters`, such as
+  [this fork](https://github.com/krscott/ac-decomp), with your US disc image
+  in `orig/GAFE01_00` and its assets extracted (`just run --decomp PATH`
+  does that). PAL builds leave mods out.
+- Nix. The recipes take Dolphin from this flake's nixpkgs.
+
+## Steps
+
+1. `just ingame-decomp [DECOMP]` clones DECOMP (default `$MINT_AC_DECOMP`)
+   to `target/ingame/decomp`, replacing any earlier copy, links its
+   `orig/GAFE01_00` in, and extracts its assets. The copy is of the
+   checkout's HEAD; uncommitted changes are left out.
+2. Open that copy in mint-rabbit (`--decomp target/ingame/decomp`) and
+   export there: Export mod, Replace texture set, or Replace model.
+3. `just ingame STARTER...` builds the copy as non-matching, puts the build
+   on a copy of the disc in `target/ingame/disc`, and starts Dolphin. Each
+   STARTER is a villager that a new town starts with (at most 6): a mod's
+   name, or a villager's index, which is its ID − 0xE000 and the number in
+   its `NPC_<NAME>` define in the decomp's `include/m_name_table.h`.
+4. Start a new game. Starters only apply when the game makes a new town, so
+   delete `target/ingame/user/GC` first to start over with a blank memory
+   card.
+
+Dolphin keeps its settings, memory card, and save states in
+`target/ingame/user`. `just ingame` resets its settings to
+[`scripts/ingame`](../scripts/ingame) each time and keeps the rest.
+
+## Controls
+
+The GameCube controller is on the keyboard:
+
+| Controller | Key |
+| --- | --- |
+| A, B, X, Y, Z | X, Z, C, S, D |
+| Start | Return |
+| L, R | Q, W |
+| Main stick | Arrow keys (Shift for half tilt) |
+| C-stick | I, J, K, L |
+| D-pad | T, F, G, H |
+
+Dolphin's save states: Shift+F1 to F8 save a slot, F1 to F8 load it. A state
+belongs to one build; after a rebuild, start again from the memory card.
+
+## The game
+
+- The opening asks for the time, your name, and the town's name; Start
+  jumps to the keyboard's End key. Check the text before confirming, since
+  a long press types a character twice.
+- Talk to a villager with A, facing them. Their eyes and mouth change as
+  they talk and react.
+- Save to the memory card at the gyroid in front of your house.
+
+## Headless
+
+Agents can play it on a private display with
+[framewisp](https://github.com/krscott/framewisp):
+
+```sh
+scripts/ingame.sh build STARTER...
+framewisp game run --x11 --width 1280 --height 1056 -- scripts/ingame.sh play
+framewisp game key --hold 0.15 x            # press A
+framewisp game key --hold 1 z+Right         # run right
+framewisp game screenshot shot.png
+```
+
+Build first: `run` gives the app a disposable `HOME`. Dolphin then draws
+with framewisp's software Vulkan, which is fast enough to play.
