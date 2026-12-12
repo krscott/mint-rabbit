@@ -58,6 +58,24 @@ belongs to one build; after a rebuild, start again from the memory card.
   they talk and react.
 - Save to the memory card at the gyroid in front of your house.
 
+## Reading memory
+
+A save state holds the game's memory, which shows what the screen can't,
+such as which villagers live in the town. Its LZ4 block (Python's
+`lz4.block`) follows a header: the length `n` of Dolphin's version string is
+a little-endian u32 at 0x1c, the string starts at 0x20, the uncompressed
+size is a u64 at `0x28 + n`, the block's length an i32 at `0x30 + n`, and
+the block starts at `0x34 + n`. Memory from 0x80000000 starts in the
+decompressed data where the disc header is: `GAFE01`, followed at 0x1c by
+`c2339f3d`.
+
+- A town's villagers are 15 records of 0x988 bytes, each starting with the
+  villager's big-endian ID, with its catchphrase at 0x89d. Search for a
+  catchphrase to find them.
+- A villager's 8 eye and 6 mouth textures are listed as big-endian pointers
+  in its draw row. Find an exported texture's bytes, then the list of their
+  addresses.
+
 ## Headless
 
 Agents can play it on a private display with
