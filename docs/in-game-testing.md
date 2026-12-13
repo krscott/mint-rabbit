@@ -51,12 +51,14 @@ belongs to one build; after a rebuild, start again from the memory card.
 
 ## The game
 
-- The opening asks for the time, your name, and the town's name; Start
-  jumps to the keyboard's End key. Check the text before confirming, since
-  a long press types a character twice.
-- Talk to a villager with A, facing them. Their eyes and mouth change as
-  they talk and react.
-- Save to the memory card at the gyroid in front of your house.
+- The opening asks for the time, your name, and the town's name. Check the
+  text before confirming, since a long press types a character twice.
+- Talk to a villager with A, facing them; B ends the talk without starting
+  another. Their eyes and mouth change as they talk and react.
+- To save to the memory card, talk to the gyroid in front of your house,
+  choose Save, and go into the house. A villager asks whether to save and
+  quit or save and continue, close up. On the first day the gyroid only
+  offers to save once you've talked to a villager.
 
 ## Reading memory
 
@@ -71,7 +73,9 @@ decompressed data where the disc header is: `GAFE01`, followed at 0x1c by
 
 - A town's villagers are 15 records of 0x988 bytes, each starting with the
   villager's big-endian ID, with its catchphrase at 0x89d. Search for a
-  catchphrase to find them.
+  catchphrase to find them. Bytes 0x899 to 0x89c place its house: the map's
+  column and row (A is 1), then the unit within that acre, 0 to 15 across
+  and down.
 - A villager's 8 eye and 6 mouth textures are listed as big-endian pointers
   in its draw row. Find an exported texture's bytes, then the list of their
   addresses.
@@ -90,4 +94,9 @@ framewisp game screenshot shot.png
 ```
 
 Build first: `run` gives the app a disposable `HOME`. Dolphin then draws
-with framewisp's software Vulkan, which is fast enough to play.
+with framewisp's software Vulkan, which is fast enough to play. `run` stays
+in the foreground for the whole session, so give it a long timeout.
+
+framewisp's `Shift+F1` also reaches Dolphin as a plain F1, which loads slot
+1 before saving over it. Delete the slot's file in
+`target/ingame/user/StateSaves` before saving to it.
