@@ -32,7 +32,7 @@ are the ones being checked.
 Dolphin keeps its settings, memory card, and save states in
 `target/ingame/user`. Each start overwrites its `Dolphin.ini` and
 `GCPadNew.ini` from [`scripts/ingame`](../scripts/ingame). Close Dolphin
-before building again; the build refuses while it runs.
+before building or copying again; the recipes refuse while it runs.
 
 ## Controls
 

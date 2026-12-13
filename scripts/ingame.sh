@@ -22,7 +22,8 @@ decomp  Clone DECOMP (default: \$MINT_AC_DECOMP) to target/ingame/decomp,
         replacing any earlier copy, with the disc image in its orig/$version
         linked in and its assets extracted.
 build   Build that copy as non-matching, with --starters STARTER,... when
-        given, and put the build on a copy of the disc in target/ingame/disc.
+        given, put the build on a copy of the disc in target/ingame/disc, and
+        link Dolphin for play.
 play    Start Dolphin on that disc, with its user folder in target/ingame/user.
 EOF
 }
@@ -59,11 +60,12 @@ disc_image() {
     shopt -u nullglob
     shopt -s failglob
     ((${#images[@]} == 1)) || fatal "expected one disc image in $1, found ${#images[@]}"
+    [[ -f ${images[0]} ]] || fatal "${images[0]} is missing or a broken link"
     printf '%s\n' "${images[0]}"
 }
 
 # Hold the lock on target/ingame until exit, and in Dolphin after exec, so
-# a build can't replace the disc under a running game.
+# nothing replaces the copy or the disc while either is in use.
 lock() {
     mkdir -p -- "$root"
     exec {lock_fd}>"$root/lock"
@@ -84,6 +86,7 @@ cmd_decomp() {
     [[ $src != "$(realpath -m -- "$decomp")" ]] || fatal_usage "DECOMP is the scratch copy itself; pass the checkout it came from"
     local image
     image=$(disc_image "$src/orig/$version")
+    lock
     if [[ -n $(git -C "$src" status --porcelain) ]]; then
         printf 'note: the copy is of HEAD; uncommitted changes in %s are left out\n' "$src" >&2
     fi
@@ -138,8 +141,8 @@ cmd_build() {
 
 cmd_play() {
     (($# == 0)) || fatal_usage "play takes no arguments"
-    [[ -f $disc/sys/main.dol && -x $dolphin/bin/dolphin-emu ]] || fatal "no disc or Dolphin link; run: $0 build [STARTER...]"
     lock
+    [[ -f $disc/sys/main.dol && -x $dolphin/bin/dolphin-emu ]] || fatal "no disc or Dolphin link; run: $0 build [STARTER...]"
     mkdir -p -- "$user/Config"
     cp -- "$repo/scripts/ingame/Dolphin.ini" "$repo/scripts/ingame/GCPadNew.ini" "$user/Config/"
     local cmd=("$dolphin/bin/dolphin-emu" "--user=$user" --batch "--exec=$disc/sys/main.dol")
