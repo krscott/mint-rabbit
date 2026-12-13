@@ -6,9 +6,12 @@ use mint_core::{Animation, Frame, NodeId, NonEmpty, Pose};
 
 use crate::c::{CFile, Init};
 
-/// Animation frames the game shows per second (`cKF_FRAMERATE`): it ticks
-/// 60 times a second and villager animations advance half a frame a tick.
-const RATE: f32 = 30.0;
+/// Poses the game shows per second: it ticks 60 times a second, and
+/// villager animations advance half a frame a tick (30 frames a second,
+/// `cKF_FRAMERATE`).
+const RATE: f32 = 60.0;
+/// Frames a villager animation advances each tick.
+const STEP: f32 = 0.5;
 
 const ROT_X: u8 = 1 << 2;
 const TRANS_X: u8 = 1 << 5;
@@ -152,18 +155,23 @@ impl Sample {
     }
 }
 
-/// The frames of animation `name` from `file` that the game shows, for a
-/// skeleton of `joints` joints, whose nodes are the joints by index.
+/// The poses of animation `name` from `file` that the game shows, a tick
+/// apart, for a skeleton of `joints` joints, whose nodes are the joints by
+/// index.
 pub fn animation(file: &CFile, name: &str, joints: usize) -> Result<Animation, AnimError> {
     let t = tables(file, name)?;
-    let last = if repeats(file, name)? && t.frames > 1 {
-        t.frames - 1
+    // Ticks from frame 1 to the last frame.
+    let span = (f32::from(t.frames - 1) / STEP) as u32;
+    // A looping animation wraps before its last frame, which repeats the
+    // first.
+    let ticks = if repeats(file, name)? && span > 0 {
+        0..span
     } else {
-        t.frames
+        0..span + 1
     };
-    let frames = (1..=last)
-        .map(|f| {
-            let s = sample_tables(&t, name, joints, f32::from(f))?;
+    let frames = ticks
+        .map(|tick| {
+            let s = sample_tables(&t, name, joints, 1.0 + tick as f32 * STEP)?;
             Ok(Frame {
                 pose: s.pose(),
                 root: Vec3::from(s.root),
@@ -334,13 +342,14 @@ mod tests {
         .unwrap();
         let a = animation(&file, "anim", 1).unwrap();
         let ys: Vec<f32> = a.frames().iter().map(|f| f.root.y).collect();
-        assert_eq!(ys, [1000.0, 1025.0, 1050.0]);
+        // A tick apart: half frames.
+        assert_eq!(ys, [1000.0, 1008.0, 1025.0, 1042.0, 1050.0]);
     }
 
     #[test]
     fn a_looping_animation_wraps_before_its_last_frame() {
         // Root Y keyed 1000, 1050, 1000 over frames 1 to 3; the game wraps
-        // from frame 3 to frame 1, which shows the same.
+        // from frame 2.5 to frame 1, so never shows frame 3, which repeats it.
         let file = CFile::parse_str(
             Path::new("a.c"),
             "u8 flags[] = { 16 };
@@ -354,7 +363,7 @@ mod tests {
         .unwrap();
         let a = animation(&file, "anim", 1).unwrap();
         let ys: Vec<f32> = a.frames().iter().map(|f| f.root.y).collect();
-        assert_eq!(ys, [1000.0, 1050.0]);
+        assert_eq!(ys, [1000.0, 1025.0, 1050.0, 1025.0]);
     }
 
     #[test]

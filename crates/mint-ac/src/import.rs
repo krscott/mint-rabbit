@@ -1082,10 +1082,10 @@ mod tests {
         };
         let names = decomp.animations().unwrap();
         assert_eq!(names.len(), 244);
-        // walk1 loops over 17 frames, the last repeating the first; happy1
-        // plays its 11 once.
-        assert_eq!(decomp.animation("walk1").unwrap().frames().len(), 16);
-        assert_eq!(decomp.animation("happy1").unwrap().frames().len(), 11);
+        // Poses a tick (half a frame) apart: walk1 loops over 17 frames, the
+        // last repeating the first; happy1 plays its 11 once.
+        assert_eq!(decomp.animation("walk1").unwrap().frames().len(), 32);
+        assert_eq!(decomp.animation("happy1").unwrap().frames().len(), 21);
         for name in &names {
             let a = decomp
                 .animation(name)

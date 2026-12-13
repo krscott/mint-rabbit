@@ -1159,8 +1159,9 @@ fn animations_list_and_load() {
     assert_eq!(decomp.animations().unwrap(), ["other2", "wait1"]);
     let a = decomp.animation("other2").unwrap();
     assert_eq!(a.name, "other2");
-    // Looping, so its last frame, which repeats the first, isn't shown.
-    assert_eq!(a.frames().len(), 32);
+    // Looping, a tick (half a frame) apart, so its last frame, which
+    // repeats the first, isn't shown.
+    assert_eq!(a.frames().len(), 64);
     // The root stands where the animation puts it.
     assert_eq!(a.frames().first().root, glam::Vec3::new(0.0, 1000.0, 0.0));
 }
