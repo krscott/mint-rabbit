@@ -10,7 +10,8 @@ are the ones being checked.
   [this fork](https://github.com/krscott/ac-decomp), with your US disc image
   in `orig/GAFE01_00` and its assets extracted (`just run --decomp PATH`
   does that). PAL builds leave mods out.
-- Nix. The recipes take Dolphin from this flake's nixpkgs.
+- Nix on x86_64 Linux, which the decomp's dev shell needs. The recipes take
+  Dolphin from this flake's nixpkgs.
 
 ## Steps
 
@@ -20,7 +21,7 @@ are the ones being checked.
    checkout's HEAD; uncommitted changes are left out.
 2. Open that copy in mint-rabbit (`--decomp target/ingame/decomp`) and
    export there: Export mod, Replace texture set, or Replace model.
-3. `just ingame STARTER...` builds the copy as non-matching, puts the build
+3. `just ingame [STARTER...]` builds the copy as non-matching, puts the build
    on a copy of the disc in `target/ingame/disc`, and starts Dolphin. Each
    STARTER is a villager that a new town starts with (at most 6): a mod's
    name, or a villager's index, which is its ID − 0xE000 and the number in
@@ -30,8 +31,8 @@ are the ones being checked.
    card.
 
 Dolphin keeps its settings, memory card, and save states in
-`target/ingame/user`. `just ingame` resets its settings to
-[`scripts/ingame`](../scripts/ingame) each time and keeps the rest.
+`target/ingame/user`. Each start overwrites its `Dolphin.ini` and
+`GCPadNew.ini` from [`scripts/ingame`](../scripts/ingame).
 
 ## Controls
 
@@ -43,8 +44,8 @@ The GameCube controller is on the keyboard:
 | Start | Return |
 | L, R | Q, W |
 | Main stick | Arrow keys (Shift for half tilt) |
-| C-stick | I, J, K, L |
-| D-pad | T, F, G, H |
+| C-stick (up, left, down, right) | I, J, K, L |
+| D-pad (up, left, down, right) | T, F, G, H |
 
 Dolphin's save states: Shift+F1 to F8 save a slot, F1 to F8 load it. A state
 belongs to one build; after a rebuild, start again from the memory card.
@@ -63,7 +64,7 @@ belongs to one build; after a rebuild, start again from the memory card.
 ## Reading memory
 
 A save state holds the game's memory, which shows what the screen can't,
-such as which villagers live in the town. Its LZ4 block (Python's
+such as which villagers live in the town. In Dolphin 2606, its LZ4 block (Python's
 `lz4.block`) follows a header: the length `n` of Dolphin's version string is
 a little-endian u32 at 0x1c, the string starts at 0x20, the uncompressed
 size is a u64 at `0x28 + n`, the block's length an i32 at `0x30 + n`, and
@@ -86,7 +87,7 @@ Agents can play it on a private display with
 [framewisp](https://github.com/krscott/framewisp):
 
 ```sh
-scripts/ingame.sh build STARTER...
+scripts/ingame.sh build [STARTER...]
 framewisp game run --x11 --width 1280 --height 1056 -- scripts/ingame.sh play
 framewisp game key --hold 0.15 x            # press A
 framewisp game key --hold 1 z+Right         # run right

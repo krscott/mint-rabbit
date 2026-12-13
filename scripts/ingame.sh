@@ -9,6 +9,7 @@ root="$repo/target/ingame"
 decomp="$root/decomp"
 disc="$root/disc"
 user="$root/user"
+dolphin="$root/dolphin"
 version=GAFE01_00
 
 usage() {
@@ -44,34 +45,35 @@ print_command() {
     printf '\n'
 }
 
-# The bin directory of Dolphin from this flake's nixpkgs.
-dolphin_bin() {
-    local out
-    out=$(nix build --no-link --print-out-paths --inputs-from "$repo" nixpkgs#dolphin-emu)
-    printf '%s\n' "${out%%$'\n'*}/bin"
-}
-
 cmd_decomp() {
     (($# <= 1)) || fatal_usage "decomp takes one checkout"
     local src=${1:-${MINT_AC_DECOMP:-}}
     [[ -n $src ]] || fatal_usage "pass an ac-decomp checkout, or set MINT_AC_DECOMP to one"
     src=$(realpath -- "$src")
+    [[ $src != "$(realpath -m -- "$decomp")" ]] || fatal_usage "DECOMP is the scratch copy itself; pass the checkout it came from"
     [[ -d $src/orig/$version/sys ]] ||
-        fatal "$src/orig/$version has no extracted disc; run python configure.py && ninja pre-compile there first"
+        fatal "$src/orig/$version has no extracted disc; run just run --decomp $src in mint-rabbit first"
     if [[ -n $(git -C "$src" status --porcelain) ]]; then
         printf 'note: the copy is of HEAD; uncommitted changes in %s are left out\n' "$src" >&2
     fi
-    rm -rf -- "$decomp"
+    if [[ -d $decomp && -n $(git -C "$decomp" status --porcelain) ]]; then
+        printf 'note: replacing %s drops what was exported into it\n' "$decomp" >&2
+    fi
+    # Set up the copy beside the old one, which it replaces only once ready.
+    local new="$decomp.tmp"
+    rm -rf -- "$new"
     mkdir -p -- "$root"
-    git clone --quiet -- "$src" "$decomp"
-    rm -rf -- "$decomp/orig/$version"
-    ln -s -- "$src/orig/$version" "$decomp/orig/$version"
+    git clone --quiet -- "$src" "$new"
+    rm -rf -- "$new/orig/$version"
+    ln -s -- "$src/orig/$version" "$new/orig/$version"
     # The app reads the assets that pre-compile extracts.
     (
-        cd -- "$decomp"
+        cd -- "$new"
         set -x
         nix develop --command bash -c 'just configure "$@" && ninja pre-compile' bash --version "$version" --non-matching
     )
+    rm -rf -- "$decomp"
+    mv -T -- "$new" "$decomp"
     printf 'Open %s in mint-rabbit (--decomp or File > Open decomp...) and export there.\n' "$decomp"
 }
 
@@ -79,8 +81,9 @@ cmd_build() {
     [[ -d $decomp ]] || fatal "no scratch decomp; run: $0 decomp [DECOMP]"
     local configure=(--version "$version" --non-matching)
     if (($# > 0)); then
-        local IFS=,
-        configure+=(--starters "$*")
+        local starters
+        printf -v starters '%s,' "$@"
+        configure+=(--starters "${starters%,}")
     fi
     (
         cd -- "$decomp"
@@ -88,31 +91,32 @@ cmd_build() {
         nix develop --command bash -c 'just configure "$@" && just build' bash "${configure[@]}"
     )
 
-    local bin images
-    bin=$(dolphin_bin)
-    if [[ ! -f $disc/sys/main.dol ]]; then
-        shopt -u failglob
-        shopt -s nullglob
-        images=("$decomp/orig/$version"/*.@(iso|gcm|ciso|gcz|rvz))
-        shopt -u nullglob
-        shopt -s failglob
-        ((${#images[@]} == 1)) || fatal "expected one disc image in $decomp/orig/$version, found ${#images[@]}"
-        rm -rf -- "$disc"
-        "$bin/dolphin-tool" extract --quiet --input "${images[0]}" --output "$disc"
-    fi
-    cp -- "$decomp/build/$version/static.dol" "$disc/sys/main.dol"
-    cp -- "$decomp/build/$version/foresta/foresta.rel.szs" "$disc/files/foresta.rel.szs"
+    # A link to Dolphin from this flake's nixpkgs, which play runs without Nix.
+    nix build --out-link "$dolphin" --inputs-from "$repo" nixpkgs#dolphin-emu
+    local images
+    shopt -u failglob
+    shopt -s nullglob nocaseglob
+    images=("$decomp/orig/$version"/*.@(iso|gcm|ciso|gcz|rvz|wia|wbfs))
+    shopt -u nullglob nocaseglob
+    shopt -s failglob
+    ((${#images[@]} == 1)) || fatal "expected one disc image in $decomp/orig/$version, found ${#images[@]}"
+    # Make the disc beside the old one, which it replaces only once complete.
+    local new="$disc.tmp"
+    rm -rf -- "$new"
+    "$dolphin/bin/dolphin-tool" extract --quiet --input "${images[0]}" --output "$new"
+    cp -- "$decomp/build/$version/static.dol" "$new/sys/main.dol"
+    cp -- "$decomp/build/$version/foresta/foresta.rel.szs" "$new/files/foresta.rel.szs"
+    rm -rf -- "$disc"
+    mv -T -- "$new" "$disc"
     printf 'Built %s\n' "$disc"
 }
 
 cmd_play() {
     (($# == 0)) || fatal_usage "play takes no arguments"
-    [[ -f $disc/sys/main.dol ]] || fatal "no disc; run: $0 build [STARTER...]"
-    local bin
-    bin=$(dolphin_bin)
+    [[ -f $disc/sys/main.dol && -x $dolphin/bin/dolphin-emu ]] || fatal "no disc; run: $0 build [STARTER...]"
     mkdir -p -- "$user/Config"
     cp -- "$repo/scripts/ingame/Dolphin.ini" "$repo/scripts/ingame/GCPadNew.ini" "$user/Config/"
-    local cmd=("$bin/dolphin-emu" "--user=$user" --batch "--exec=$disc/sys/main.dol")
+    local cmd=("$dolphin/bin/dolphin-emu" "--user=$user" --batch "--exec=$disc/sys/main.dol")
     print_command "${cmd[@]}" >&2
     exec "${cmd[@]}"
 }
