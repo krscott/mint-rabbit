@@ -2,6 +2,7 @@
   lib,
   rustPlatform,
   stdenv,
+  dbus,
   libGL,
   libxkbcommon,
   vulkan-loader,
@@ -13,8 +14,10 @@
 }:
 
 let
-  # winit and wgpu load these with dlopen at runtime.
+  # winit, wgpu, and rfd's portal file dialogs load these with dlopen at
+  # runtime.
   runtimeLibs = lib.optionals stdenv.hostPlatform.isLinux [
+    dbus
     libGL
     libxkbcommon
     vulkan-loader
