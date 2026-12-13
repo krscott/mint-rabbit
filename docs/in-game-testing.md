@@ -99,8 +99,3 @@ Build outside `run`: it gives the app a disposable `HOME`, where Nix has
 none of your caches or settings. Dolphin then draws with framewisp's
 software Vulkan, which is fast enough to play. `run` stays in the
 foreground for the whole session, so give it a long timeout.
-
-framewisp's `Shift+F1` also reaches Dolphin as a plain F1, which loads slot
-1 before saving over it. Delete the slot's file in
-`target/ingame/user/StateSaves` before saving to it.
-<!-- TODO: remove this workaround once krscott/framewisp#243 is fixed. -->
