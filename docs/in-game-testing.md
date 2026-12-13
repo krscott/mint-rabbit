@@ -103,3 +103,4 @@ foreground for the whole session, so give it a long timeout.
 framewisp's `Shift+F1` also reaches Dolphin as a plain F1, which loads slot
 1 before saving over it. Delete the slot's file in
 `target/ingame/user/StateSaves` before saving to it.
+<!-- TODO: remove this workaround once krscott/framewisp#243 is fixed. -->
