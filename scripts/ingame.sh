@@ -4,7 +4,7 @@
 set -euo pipefail
 shopt -s failglob extglob nocaseglob
 
-repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+repo=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/..")
 root="$repo/target/ingame"
 decomp="$root/decomp"
 disc="$root/disc"
@@ -113,6 +113,8 @@ cmd_decomp() {
 cmd_build() {
     [[ -d $decomp ]] || fatal "no scratch decomp; run: $0 decomp [DECOMP]"
     lock
+    local image
+    image=$(disc_image "$decomp/orig/$version")
     local configure=(--version "$version" --non-matching)
     if (($# > 0)); then
         local starters
@@ -127,8 +129,6 @@ cmd_build() {
 
     # A link to Dolphin from this flake's nixpkgs, which play runs without Nix.
     nix build --out-link "$dolphin" --inputs-from "$repo" nixpkgs#dolphin-emu
-    local image
-    image=$(disc_image "$decomp/orig/$version")
     # Make the disc beside the old one, which it replaces only once complete.
     local new="$disc.tmp"
     rm -rf -- "$new"

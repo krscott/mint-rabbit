@@ -11,6 +11,7 @@ are the ones being checked.
   in `orig/GAFE01_00`. PAL builds leave mods out.
 - Nix on x86_64 Linux, which the decomp's dev shell needs. The recipes take
   Dolphin from this flake's nixpkgs.
+- An X11 display, or XWayland, for Dolphin.
 
 ## Steps
 
