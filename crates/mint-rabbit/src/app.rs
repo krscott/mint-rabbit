@@ -1951,8 +1951,7 @@ impl App {
     /// The animation picker and, with one playing, play/pause and the frame
     /// shown.
     fn animation_controls(&mut self, ui: &mut egui::Ui) {
-        // Animations play on the open project, from its decomp.
-        let decomp = self.doc.as_ref().and(self.picker.as_ref()).map(Picker::decomp);
+        let decomp = self.picker.as_ref().map(Picker::decomp);
         let shown = self
             .model
             .mode

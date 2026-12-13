@@ -414,12 +414,12 @@ impl Renderer {
                     queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(v));
                     gpu.animated = true;
                 }
-                _ if gpu.animated => {
+                None if gpu.animated => {
                     let v = &frame.scene.mesh.vertices;
                     queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(v));
                     gpu.animated = false;
                 }
-                _ => {}
+                None => {}
             }
         }
         let light = glam::Vec3::new(0.4, 0.8, 0.6).normalize();

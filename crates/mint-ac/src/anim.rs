@@ -4,7 +4,7 @@
 use glam::{EulerRot, Quat, Vec3};
 use mint_core::{Animation, Frame, NodeId, NonEmpty, Pose};
 
-use crate::c::CFile;
+use crate::c::{CFile, Init};
 
 /// Animation frames the game shows per second (`cKF_FRAMERATE`): it ticks
 /// 60 times a second and villager animations advance half a frame a tick.
@@ -33,14 +33,42 @@ fn s16(v: i64) -> Option<i64> {
 struct Tables {
     /// How many frames the animation has, numbered from 1.
     frames: u16,
-    /// Whether the game plays it in a loop (`cKF_FRAMECONTROL_REPEAT`),
-    /// wrapping from just before the last frame to the first, which the
-    /// last repeats; otherwise it stops on the last.
-    repeats: bool,
     flags: Vec<i64>,
     data: Vec<i64>,
     keys: Vec<i64>,
     fixed: Vec<i64>,
+}
+
+/// The fields of `aNPC_Animation_c` `name`: the header, then start frame,
+/// end frame, and mode.
+fn fields<'a>(file: &'a CFile, name: &str) -> Result<&'a [Init], AnimError> {
+    file.get(name)
+        .ok_or_else(|| AnimError::Missing(name.to_owned()))?
+        .init
+        .as_list()
+        .ok_or_else(|| AnimError::Malformed {
+            name: name.to_owned(),
+            problem: "not a brace list".to_owned(),
+        })
+}
+
+/// Whether the game plays animation `name` in a loop
+/// (`cKF_FRAMECONTROL_REPEAT`), wrapping from just before its last frame,
+/// which repeats the first; otherwise (`cKF_FRAMECONTROL_STOP`) it stops on
+/// the last.
+fn repeats(file: &CFile, name: &str) -> Result<bool, AnimError> {
+    let mode = fields(file, name)?.get(3);
+    match mode.and_then(|e| e.as_expr()).and_then(|e| e.as_ident()) {
+        Some("cKF_FRAMECONTROL_REPEAT") => Ok(true),
+        Some("cKF_FRAMECONTROL_STOP") => Ok(false),
+        _ => Err(AnimError::Malformed {
+            name: name.to_owned(),
+            problem: format!(
+                "mode {} is not cKF_FRAMECONTROL_REPEAT or cKF_FRAMECONTROL_STOP",
+                mode.map_or_else(|| "(none)".to_owned(), ToString::to_string)
+            ),
+        }),
+    }
 }
 
 fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
@@ -48,27 +76,10 @@ fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
         name: name.to_owned(),
         problem: problem.to_owned(),
     };
-    let decl = file
-        .get(name)
-        .ok_or_else(|| AnimError::Missing(name.to_owned()))?;
-    let fields = decl
-        .init
-        .as_list()
-        .ok_or_else(|| malformed("not a brace list"))?;
-    let header = fields
+    let header = fields(file, name)?
         .first()
         .and_then(|h| h.as_list())
         .ok_or_else(|| malformed("header is not a brace list"))?;
-    // After the header: start frame, end frame, and mode.
-    let repeats = match fields
-        .get(3)
-        .and_then(|e| e.as_expr())
-        .and_then(|e| e.as_ident())
-    {
-        Some("cKF_FRAMECONTROL_REPEAT") => true,
-        Some("cKF_FRAMECONTROL_STOP") => false,
-        _ => return Err(malformed("mode is not cKF_FRAMECONTROL_REPEAT or _STOP")),
-    };
     let table = |i: usize| -> Result<Vec<i64>, AnimError> {
         let sym = header
             .get(i)
@@ -106,7 +117,6 @@ fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
         .ok_or_else(|| malformed("frame count is not a positive number"))?;
     Ok(Tables {
         frames,
-        repeats,
         flags: table(0)?,
         data: table(1)?,
         keys: table(2)?,
@@ -146,7 +156,7 @@ impl Sample {
 /// skeleton of `joints` joints, whose nodes are the joints by index.
 pub fn animation(file: &CFile, name: &str, joints: usize) -> Result<Animation, AnimError> {
     let t = tables(file, name)?;
-    let last = if t.repeats && t.frames > 1 {
+    let last = if repeats(file, name)? && t.frames > 1 {
         t.frames - 1
     } else {
         t.frames
@@ -345,6 +355,20 @@ mod tests {
         let a = animation(&file, "anim", 1).unwrap();
         let ys: Vec<f32> = a.frames().iter().map(|f| f.root.y).collect();
         assert_eq!(ys, [1000.0, 1050.0]);
+    }
+
+    #[test]
+    fn only_playing_needs_a_known_mode() {
+        let file = CFile::parse_str(
+            Path::new("a.c"),
+            "u8 flags[] = { 0 };
+             s16 fixed[] = { 0, 0, 0, 0, 0, 0 };
+             aNPC_Animation_c anim = { { flags, NULL, NULL, fixed, -1, 2 }, 1.0f, 2.0f, 7 };",
+        )
+        .unwrap();
+        assert!(sample(&file, "anim", 1, 1.0).is_ok());
+        let e = animation(&file, "anim", 1).unwrap_err().to_string();
+        assert!(e.contains("mode 7"), "{e}");
     }
 
     #[test]
