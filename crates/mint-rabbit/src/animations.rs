@@ -24,8 +24,8 @@ pub struct AnimationPicker {
 
 impl AnimationPicker {
     /// The picker, showing `shown`, the animation playing if any; disabled
-    /// without a `decomp` to read animations from. Returns what was
-    /// picked.
+    /// without a `decomp` to read animations from, which the caller passes
+    /// only with a project open. Returns what was picked.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -48,7 +48,7 @@ impl AnimationPicker {
                 .response;
             response
                 .on_hover_text("Play one of the game's villager animations on the model.")
-                .on_disabled_hover_text("Open the decomp to play its animations.");
+                .on_disabled_hover_text("Open a project and its decomp to play animations.");
         });
         pick
     }

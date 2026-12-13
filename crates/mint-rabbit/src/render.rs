@@ -400,15 +400,17 @@ impl Renderer {
             // buffer; the scene's go back once the animation stops.
             // Both come from the same project, so they match; a mismatch
             // shows the still pose rather than overrunning the buffer.
-            debug_assert!(
-                frame
-                    .animated
-                    .as_ref()
-                    .is_none_or(|v| v.len() == frame.scene.mesh.vertices.len()),
+            let animated = frame
+                .animated
+                .as_ref()
+                .filter(|v| v.len() == frame.scene.mesh.vertices.len());
+            debug_assert_eq!(
+                animated.is_some(),
+                frame.animated.is_some(),
                 "animated vertices don't match the scene's"
             );
-            match &frame.animated {
-                Some(v) if v.len() == frame.scene.mesh.vertices.len() => {
+            match animated {
+                Some(v) => {
                     queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(v));
                     gpu.animated = true;
                 }

@@ -398,7 +398,8 @@ fn main() {
         &format!(
             "u8 flags[] = {{ {} }};\ns16 keys[] = {{ 0 }};\ns16 data[] = {{ 0 }};\n\
              s16 fixed[] = {{ {} }};\n\
-             aNPC_Animation_c cKF_ba_r_npc_1_wait1 = {{ {{ flags, data, keys, fixed, -1, 1 }} }};\n",
+             aNPC_Animation_c cKF_ba_r_npc_1_wait1 = {{ {{ flags, data, keys, fixed, -1, 1 }}, \
+             1.0f, 1.0f, cKF_FRAMECONTROL_REPEAT }};\n",
             ["0"; 26].join(", "),
             fixed.join(", ")
         ),

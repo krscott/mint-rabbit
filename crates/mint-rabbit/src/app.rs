@@ -1922,7 +1922,6 @@ impl App {
     fn mode_selector(&mut self, ui: &mut egui::Ui) {
         // Playing moves the model on with time, not with input.
         if let Mode::Orbit(Some(p)) = &mut self.model.mode
-            && self.doc.is_some()
             && p.advance(f64::from(ui.input(|i| i.stable_dt)))
         {
             ui.ctx().request_repaint();
@@ -1952,7 +1951,8 @@ impl App {
     /// The animation picker and, with one playing, play/pause and the frame
     /// shown.
     fn animation_controls(&mut self, ui: &mut egui::Ui) {
-        let decomp = self.picker.as_ref().map(Picker::decomp);
+        // Animations play on the open project, from its decomp.
+        let decomp = self.doc.as_ref().and(self.picker.as_ref()).map(Picker::decomp);
         let shown = self
             .model
             .mode

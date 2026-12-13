@@ -98,14 +98,14 @@ pointer's matching point in the other view, on every part of the model that
 shows that texture point (for a stamp, the box around it and a small ring at
 its center); View > Ghost Cursor in the other view turns it off.
 
-The animation picker beside the modes plays one of the decomp's villager
-animations on the model in Orbit (picking one in Paint switches to Orbit),
-looping as in the game at its speed, with play/pause and a slider for the
-frame shown. Pose shows the project's pose again, and so does Paint, so
-painting meets a model that holds still. The
-preview moves the model only: the eyes and mouth keep the variants shown, and
-the game's extra layers (talking, held items, looking at the player) don't
-play.
+With a project open, the animation picker beside the modes plays one of the
+decomp's villager animations on the model in Orbit (picking one in Paint
+switches to Orbit) at the game's speed, with play/pause and a slider for the
+frame shown. Every animation loops, those the game loops just as it does.
+Pose shows the project's pose again, and so does Paint, so painting meets a
+model that holds still. The preview moves the model only: the eyes and mouth
+keep the variants shown, and the game's extra layers (talking, held items,
+looking at the player) don't play.
 
 A project saves as a folder (File > Save, Save as).
 

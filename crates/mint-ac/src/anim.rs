@@ -60,11 +60,15 @@ fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
         .and_then(|h| h.as_list())
         .ok_or_else(|| malformed("header is not a brace list"))?;
     // After the header: start frame, end frame, and mode.
-    let repeats = fields
+    let repeats = match fields
         .get(3)
         .and_then(|e| e.as_expr())
         .and_then(|e| e.as_ident())
-        == Some("cKF_FRAMECONTROL_REPEAT");
+    {
+        Some("cKF_FRAMECONTROL_REPEAT") => true,
+        Some("cKF_FRAMECONTROL_STOP") => false,
+        _ => return Err(malformed("mode is not cKF_FRAMECONTROL_REPEAT or _STOP")),
+    };
     let table = |i: usize| -> Result<Vec<i64>, AnimError> {
         let sym = header
             .get(i)
@@ -273,7 +277,9 @@ mod tests {
              s16 keys[] = { 2, 1 };
              s16 fixed[] = { 5, 7, 900, 0, 0, 0, 1800 };
              s16 data[] = { 1, 1000, 0, 9, 1050, 0, 1, 450, 0 };
-             aNPC_Animation_c anim = { { flags, data, keys, fixed, -1, 33 }, 1.0f };",
+             aNPC_Animation_c anim = {
+                 { flags, data, keys, fixed, -1, 33 }, 1.0f, 33.0f, cKF_FRAMECONTROL_STOP,
+             };",
         )
         .unwrap();
         let f = sample(&file, "anim", 2, 1.0).unwrap();
@@ -293,7 +299,9 @@ mod tests {
              s16 keys[] = { 0 };
              s16 data[] = { 0 };
              s16 fixed[] = { 0, 0, 0, 0xFF51, 0, 0 };
-             aNPC_Animation_c anim = { { flags, data, keys, fixed, -1, 1 } };",
+             aNPC_Animation_c anim = {
+                 { flags, data, keys, fixed, -1, 1 }, 1.0f, 1.0f, cKF_FRAMECONTROL_STOP,
+             };",
         )
         .unwrap();
         let rotations = sample(&file, "anim", 1, 1.0).unwrap().rotations;
@@ -309,7 +317,9 @@ mod tests {
              s16 keys[] = { 2 };
              s16 fixed[] = { 0, 0, 0, 0, 0 };
              s16 data[] = { 1, 1000, 0, 3, 1050, 0 };
-             aNPC_Animation_c anim = { { flags, data, keys, fixed, -1, 3 } };",
+             aNPC_Animation_c anim = {
+                 { flags, data, keys, fixed, -1, 3 }, 1.0f, 3.0f, cKF_FRAMECONTROL_STOP,
+             };",
         )
         .unwrap();
         let a = animation(&file, "anim", 1).unwrap();

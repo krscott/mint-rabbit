@@ -183,7 +183,8 @@ fn synthetic_pose() -> String {
          s16 keys[] = {{ 0 }};
          s16 data[] = {{ 0 }};
          s16 fixed[] = {{ {} }};
-         aNPC_Animation_c cKF_ba_r_npc_1_wait1 = {{ {{ flags, data, keys, fixed, -1, 33 }} }};",
+         aNPC_Animation_c cKF_ba_r_npc_1_wait1 = {{ {{ flags, data, keys, fixed, -1, 33 }}, \
+             1.0f, 33.0f, cKF_FRAMECONTROL_REPEAT }};",
         ["0"; 26].join(", "),
         fixed.join(", ")
     )
@@ -1158,7 +1159,8 @@ fn animations_list_and_load() {
     assert_eq!(decomp.animations().unwrap(), ["other2", "wait1"]);
     let a = decomp.animation("other2").unwrap();
     assert_eq!(a.name, "other2");
-    assert_eq!(a.frames().len(), 33);
+    // Looping, so its last frame, which repeats the first, isn't shown.
+    assert_eq!(a.frames().len(), 32);
     // The root stands where the animation puts it.
     assert_eq!(a.frames().first().root, glam::Vec3::new(0.0, 1000.0, 0.0));
 }
