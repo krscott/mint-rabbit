@@ -33,6 +33,10 @@ fn s16(v: i64) -> Option<i64> {
 struct Tables {
     /// How many frames the animation has, numbered from 1.
     frames: u16,
+    /// Whether the game plays it in a loop (`cKF_FRAMECONTROL_REPEAT`),
+    /// wrapping from just before the last frame to the first, which the
+    /// last repeats; otherwise it stops on the last.
+    repeats: bool,
     flags: Vec<i64>,
     data: Vec<i64>,
     keys: Vec<i64>,
@@ -47,12 +51,20 @@ fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
     let decl = file
         .get(name)
         .ok_or_else(|| AnimError::Missing(name.to_owned()))?;
-    let header = decl
+    let fields = decl
         .init
         .as_list()
-        .and_then(|l| l.first())
+        .ok_or_else(|| malformed("not a brace list"))?;
+    let header = fields
+        .first()
         .and_then(|h| h.as_list())
         .ok_or_else(|| malformed("header is not a brace list"))?;
+    // After the header: start frame, end frame, and mode.
+    let repeats = fields
+        .get(3)
+        .and_then(|e| e.as_expr())
+        .and_then(|e| e.as_ident())
+        == Some("cKF_FRAMECONTROL_REPEAT");
     let table = |i: usize| -> Result<Vec<i64>, AnimError> {
         let sym = header
             .get(i)
@@ -90,6 +102,7 @@ fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
         .ok_or_else(|| malformed("frame count is not a positive number"))?;
     Ok(Tables {
         frames,
+        repeats,
         flags: table(0)?,
         data: table(1)?,
         keys: table(2)?,
@@ -125,11 +138,16 @@ impl Sample {
     }
 }
 
-/// Every frame of animation `name` from `file` for a skeleton of `joints`
-/// joints, whose nodes are the joints by index.
+/// The frames of animation `name` from `file` that the game shows, for a
+/// skeleton of `joints` joints, whose nodes are the joints by index.
 pub fn animation(file: &CFile, name: &str, joints: usize) -> Result<Animation, AnimError> {
     let t = tables(file, name)?;
-    let frames = (1..=t.frames)
+    let last = if t.repeats && t.frames > 1 {
+        t.frames - 1
+    } else {
+        t.frames
+    };
+    let frames = (1..=last)
         .map(|f| {
             let s = sample_tables(&t, name, joints, f32::from(f))?;
             Ok(Frame {
@@ -297,6 +315,26 @@ mod tests {
         let a = animation(&file, "anim", 1).unwrap();
         let ys: Vec<f32> = a.frames().iter().map(|f| f.root.y).collect();
         assert_eq!(ys, [1000.0, 1025.0, 1050.0]);
+    }
+
+    #[test]
+    fn a_looping_animation_wraps_before_its_last_frame() {
+        // Root Y keyed 1000, 1050, 1000 over frames 1 to 3; the game wraps
+        // from frame 3 to frame 1, which shows the same.
+        let file = CFile::parse_str(
+            Path::new("a.c"),
+            "u8 flags[] = { 16 };
+             s16 keys[] = { 3 };
+             s16 fixed[] = { 0, 0, 0, 0, 0 };
+             s16 data[] = { 1, 1000, 0, 2, 1050, 0, 3, 1000, 0 };
+             aNPC_Animation_c anim = {
+                 { flags, data, keys, fixed, -1, 3 }, 1.0f, 3.0f, cKF_FRAMECONTROL_REPEAT,
+             };",
+        )
+        .unwrap();
+        let a = animation(&file, "anim", 1).unwrap();
+        let ys: Vec<f32> = a.frames().iter().map(|f| f.root.y).collect();
+        assert_eq!(ys, [1000.0, 1050.0]);
     }
 
     #[test]

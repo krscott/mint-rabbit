@@ -34,13 +34,14 @@ _Avoid_: Display list, model, geometry
 **Pose**:
 Display-only rotations applied to nodes so a model looks as it does in use,
 such as the first frame of a game's idle animation; it is never exported to
-a target, though a model file is posed in it.
-_Avoid_: Rest pose, animation, frame
+a target, though a model file is posed in it. A pose is one still moment; an
+animation moves through many.
+_Avoid_: Rest pose
 
 **Animation**:
-A named sequence of poses over time, played in the Model View to preview how
-the model moves; like a pose, it is never exported, and it never changes the
-project's pose.
+A named sequence of poses over time, each with where the root node stands,
+played in the Model View to preview how the model moves; like a pose, it is
+never exported, and it never changes the project's pose.
 _Avoid_: Motion, clip, keyframe table
 
 **Seam Vertex**:
@@ -165,12 +166,13 @@ The 3D pane, where painting lands on the texture under the cursor.
 _Avoid_: 3D view, viewport
 
 **Orbit Mode**:
-The Model View mode in which dragging turns the camera around the model.
+The Model View mode in which dragging turns the camera around the model, which
+can play an animation.
 _Avoid_: Rotate mode, camera mode
 
 **Paint Mode**:
 The Model View mode in which the picked tool draws on the model, painting the
-texture under the cursor.
+texture under the cursor; the model holds the project's pose.
 _Avoid_: Edit mode, draw mode
 
 **Ghost Cursor**:

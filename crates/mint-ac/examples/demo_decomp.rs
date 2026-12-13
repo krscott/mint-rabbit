@@ -403,9 +403,10 @@ fn main() {
             fixed.join(", ")
         ),
     );
-    // An animation to play: over 16 frames the body bobs (root Y), the
-    // chest sways (joint 13, Z), and the head shakes (joint 24, Y). Keyed
-    // channels take their keys from `data` in order; the rest are fixed.
+    // An animation to play, looping over 17 frames, whose last repeats the
+    // first: the body bobs (root Y), the chest sways (joint 13, Z), and the
+    // head shakes (joint 24, Y). Keyed channels take their keys from `data`
+    // in order; the rest are fixed.
     let keyed = |a: i32, b: i32| format!("1, {a}, 0, 9, {b}, 0, 17, {a}, 0");
     let mut fixed: Vec<i32> = vec![0, 0];
     for j in 0..26 {
@@ -424,7 +425,8 @@ fn main() {
             "u8 flags[] = {{ {} }};\ns16 keys[] = {{ 3, 3, 3 }};\n\
              s16 data[] = {{ {}, {}, {} }};\n\
              s16 fixed[] = {{ {} }};\n\
-             aNPC_Animation_c cKF_ba_r_npc_1_walk1 = {{ {{ flags, data, keys, fixed, -1, 16 }} }};\n",
+             aNPC_Animation_c cKF_ba_r_npc_1_walk1 = {{ {{ flags, data, keys, fixed, -1, 17 }}, \
+             1.0f, 17.0f, cKF_FRAMECONTROL_REPEAT }};\n",
             flags.join(", "),
             keyed(300, 330),
             keyed(-80, 80),

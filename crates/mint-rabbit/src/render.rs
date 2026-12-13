@@ -398,6 +398,15 @@ impl Renderer {
         if let Some(gpu) = &mut self.scene {
             // Animated vertices are the scene's own, moved, so they fit its
             // buffer; the scene's go back once the animation stops.
+            // Both come from the same project, so they match; a mismatch
+            // shows the still pose rather than overrunning the buffer.
+            debug_assert!(
+                frame
+                    .animated
+                    .as_ref()
+                    .is_none_or(|v| v.len() == frame.scene.mesh.vertices.len()),
+                "animated vertices don't match the scene's"
+            );
             match &frame.animated {
                 Some(v) if v.len() == frame.scene.mesh.vertices.len() => {
                     queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(v));

@@ -2,8 +2,6 @@
 
 use eframe::egui::{Pos2, Rect, vec2};
 use glam::Vec2;
-use std::sync::Arc;
-
 use mint_core::{Animation, TextureId};
 
 use crate::camera::Orbit;
@@ -19,7 +17,7 @@ const STEP: f32 = 4.0;
 
 /// What dragging with the primary button does in the Model View, and what
 /// pose the model is shown in.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Mode {
     /// It turns the camera around the model, which shows the project's
     /// pose or plays an animation.
@@ -52,9 +50,9 @@ impl Mode {
 }
 
 /// An animation shown in the Model View, looping.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Playback {
-    pub animation: Arc<Animation>,
+    pub animation: Animation,
     /// Seconds since the animation's start.
     time: f64,
     pub playing: bool,
@@ -63,7 +61,7 @@ pub struct Playback {
 impl Playback {
     /// `animation`, playing from its start.
     #[must_use]
-    pub fn new(animation: Arc<Animation>) -> Self {
+    pub fn new(animation: Animation) -> Self {
         Self {
             animation,
             time: 0.0,
@@ -84,13 +82,14 @@ impl Playback {
         self.time = (index as f64 + 0.5) / f64::from(self.animation.rate());
     }
 
-    /// Moves on by `seconds` if playing.
-    pub fn advance(&mut self, seconds: f64) {
+    /// Moves on by `seconds` if playing, and returns whether it did.
+    pub fn advance(&mut self, seconds: f64) -> bool {
         if self.playing {
             // Kept within one loop, so time keeps its precision.
             let length = self.animation.frames().len() as f64 / f64::from(self.animation.rate());
             self.time = (self.time + seconds).rem_euclid(length);
         }
+        self.playing
     }
 }
 

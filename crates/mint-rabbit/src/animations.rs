@@ -5,20 +5,20 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use mint_ac::Decomp;
+use mint_core::Animation;
 
 /// What the picker shows the model in.
 pub enum Pick {
     /// The project's pose.
     Pose,
-    /// The animation of this name.
-    Animation(String),
+    /// The animation picked, or why it can't be read.
+    Animation(Result<Animation, String>),
 }
 
 #[derive(Default)]
 pub struct AnimationPicker {
-    /// The animation names of the decomp at a root, or why they can't be
-    /// listed.
-    listed: Option<(PathBuf, Result<Vec<String>, String>)>,
+    /// The animation names of the decomp at a root.
+    listed: Option<(PathBuf, Vec<String>)>,
     search: String,
 }
 
@@ -38,6 +38,8 @@ impl AnimationPicker {
                 .selected_text(shown.unwrap_or("Pose"))
                 .width(140.0)
                 .height(320.0)
+                // Clicks on the search and scroll bar keep the list open.
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show_ui(ui, |ui| {
                     if let Some(decomp) = decomp {
                         pick = self.list(ui, decomp, shown);
@@ -54,9 +56,15 @@ impl AnimationPicker {
     /// The popup's search and list.
     fn list(&mut self, ui: &mut egui::Ui, decomp: &Decomp, shown: Option<&str>) -> Option<Pick> {
         let root = decomp.root();
+        // Listed once per decomp; a failure is tried again while open.
         if self.listed.as_ref().is_none_or(|(r, _)| r != root) {
-            let names = decomp.animations().map_err(|e| e.to_string());
-            self.listed = Some((root.to_owned(), names));
+            match decomp.animations() {
+                Ok(names) => self.listed = Some((root.to_owned(), names)),
+                Err(e) => {
+                    self.listed = None;
+                    ui.colored_label(ui.visuals().error_fg_color, e.to_string());
+                }
+            }
         }
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.search)
@@ -75,19 +83,18 @@ impl AnimationPicker {
         {
             pick = Some(Pick::Pose);
         }
-        let names = match &self.listed {
-            Some((_, Ok(names))) => names,
-            Some((_, Err(e))) => {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-                return pick;
-            }
-            None => return pick,
-        };
         let query = self.search.to_lowercase();
-        for name in names.iter().filter(|n| n.contains(&query)) {
+        let names = self.listed.iter().flat_map(|(_, names)| names);
+        for name in names.filter(|n| n.contains(&query)) {
             if ui.selectable_label(shown == Some(name), name).clicked() {
-                pick = Some(Pick::Animation(name.clone()));
+                let animation = decomp
+                    .animation(name)
+                    .map_err(|e| format!("Can't play {name}: {e}"));
+                pick = Some(Pick::Animation(animation));
             }
+        }
+        if pick.is_some() {
+            ui.close();
         }
         pick
     }

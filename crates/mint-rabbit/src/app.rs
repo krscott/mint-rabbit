@@ -1922,9 +1922,9 @@ impl App {
     fn mode_selector(&mut self, ui: &mut egui::Ui) {
         // Playing moves the model on with time, not with input.
         if let Mode::Orbit(Some(p)) = &mut self.model.mode
-            && p.playing
+            && self.doc.is_some()
+            && p.advance(f64::from(ui.input(|i| i.stable_dt)))
         {
-            p.advance(f64::from(ui.input(|i| i.stable_dt)));
             ui.ctx().request_repaint();
         }
         ui.horizontal_centered(|ui| {
@@ -1959,19 +1959,14 @@ impl App {
             .playback()
             .map(|p| p.animation.name.as_str());
         match self.animations.show(ui, decomp, shown) {
-            Some(Pick::Pose) => self.model.mode = Mode::default(),
-            Some(Pick::Animation(name)) => {
-                let loaded = self
-                    .decomp()
-                    .map(|d| d.animation(&name).map_err(|e| e.to_string()));
-                match loaded {
-                    // Playing shows the Orbit mode's model, which moves.
-                    Some(Ok(a)) => self.model.mode = Mode::Orbit(Some(Playback::new(Arc::new(a)))),
-                    Some(Err(e)) => self.fail(format!("Can't play {name}: {e}")),
-                    None => {}
-                }
+            // Paint already shows the pose.
+            Some(Pick::Pose) if self.model.mode.playback().is_some() => {
+                self.model.mode = Mode::default();
             }
-            None => {}
+            // Playing shows the Orbit mode's model, which moves.
+            Some(Pick::Animation(Ok(a))) => self.model.mode = Mode::Orbit(Some(Playback::new(a))),
+            Some(Pick::Animation(Err(e))) => self.fail(e),
+            Some(Pick::Pose) | None => {}
         }
         let Mode::Orbit(Some(p)) = &mut self.model.mode else {
             return;
@@ -1990,6 +1985,8 @@ impl App {
         }
         let frames = p.animation.frames().len();
         let mut frame = p.frame() + 1;
+        // The slider takes the rest of the bar.
+        ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(40.0);
         let slider = egui::Slider::new(&mut frame, 1..=frames)
             .custom_formatter(|f, _| format!("{f:.0} of {frames}"))
             .custom_parser(|s| s.split_whitespace().next()?.parse().ok());
