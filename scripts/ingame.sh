@@ -19,8 +19,8 @@ Usage: $0 decomp [DECOMP]
        $0 play
 
 decomp  Clone DECOMP (default: \$MINT_AC_DECOMP) to target/ingame/decomp,
-        replacing any earlier copy, with its extracted orig/$version linked in
-        and its assets extracted.
+        replacing any earlier copy, with the disc image in its orig/$version
+        linked in and its assets extracted.
 build   Build that copy as non-matching, with --starters STARTER,... when
         given, and put the build on a copy of the disc in target/ingame/disc.
 play    Start Dolphin on that disc, with its user folder in target/ingame/user.
@@ -50,6 +50,26 @@ replace_dir() {
     rm -rf -- "$2.old"
 }
 
+# Print the one disc image in directory $1.
+disc_image() {
+    local images
+    shopt -u failglob
+    shopt -s nullglob
+    images=("$1"/*.@(iso|gcm|ciso|gcz|rvz|wia|wbfs))
+    shopt -u nullglob
+    shopt -s failglob
+    ((${#images[@]} == 1)) || fatal "expected one disc image in $1, found ${#images[@]}"
+    printf '%s\n' "${images[0]}"
+}
+
+# Hold the lock on target/ingame until exit, and in Dolphin after exec, so
+# a build can't replace the disc under a running game.
+lock() {
+    mkdir -p -- "$root"
+    exec {lock_fd}>"$root/lock"
+    flock --nonblock "$lock_fd" || fatal "Dolphin or a build is using $root; close it first"
+}
+
 print_command() {
     printf 'command --'
     printf ' %q' "$@"
@@ -62,8 +82,8 @@ cmd_decomp() {
     [[ -n $src ]] || fatal_usage "pass an ac-decomp checkout, or set MINT_AC_DECOMP to one"
     src=$(realpath -- "$src")
     [[ $src != "$(realpath -m -- "$decomp")" ]] || fatal_usage "DECOMP is the scratch copy itself; pass the checkout it came from"
-    [[ -d $src/orig/$version/sys ]] ||
-        fatal "$src/orig/$version has no extracted disc; run just run --decomp $src in mint-rabbit first"
+    local image
+    image=$(disc_image "$src/orig/$version")
     if [[ -n $(git -C "$src" status --porcelain) ]]; then
         printf 'note: the copy is of HEAD; uncommitted changes in %s are left out\n' "$src" >&2
     fi
@@ -75,7 +95,8 @@ cmd_decomp() {
     rm -rf -- "$new"
     mkdir -p -- "$root"
     git clone --quiet -- "$src" "$new"
-    ln -s -- "$src/orig/$version"/* "$new/orig/$version/"
+    # The copy extracts what it needs from the image into its own orig.
+    ln -s -- "$image" "$new/orig/$version/"
     # The app reads the assets that pre-compile extracts.
     (
         cd -- "$new"
@@ -88,6 +109,7 @@ cmd_decomp() {
 
 cmd_build() {
     [[ -d $decomp ]] || fatal "no scratch decomp; run: $0 decomp [DECOMP]"
+    lock
     local configure=(--version "$version" --non-matching)
     if (($# > 0)); then
         local starters
@@ -102,17 +124,12 @@ cmd_build() {
 
     # A link to Dolphin from this flake's nixpkgs, which play runs without Nix.
     nix build --out-link "$dolphin" --inputs-from "$repo" nixpkgs#dolphin-emu
-    local images
-    shopt -u failglob
-    shopt -s nullglob
-    images=("$decomp/orig/$version"/*.@(iso|gcm|ciso|gcz|rvz|wia|wbfs))
-    shopt -u nullglob
-    shopt -s failglob
-    ((${#images[@]} == 1)) || fatal "expected one disc image in $decomp/orig/$version, found ${#images[@]}"
+    local image
+    image=$(disc_image "$decomp/orig/$version")
     # Make the disc beside the old one, which it replaces only once complete.
     local new="$disc.tmp"
     rm -rf -- "$new"
-    "$dolphin/bin/dolphin-tool" extract --quiet --input "${images[0]}" --output "$new"
+    "$dolphin/bin/dolphin-tool" extract --quiet --input "$image" --output "$new"
     cp -- "$decomp/build/$version/static.dol" "$new/sys/main.dol"
     cp -- "$decomp/build/$version/foresta/foresta.rel.szs" "$new/files/foresta.rel.szs"
     replace_dir "$new" "$disc"
@@ -122,6 +139,7 @@ cmd_build() {
 cmd_play() {
     (($# == 0)) || fatal_usage "play takes no arguments"
     [[ -f $disc/sys/main.dol && -x $dolphin/bin/dolphin-emu ]] || fatal "no disc or Dolphin link; run: $0 build [STARTER...]"
+    lock
     mkdir -p -- "$user/Config"
     cp -- "$repo/scripts/ingame/Dolphin.ini" "$repo/scripts/ingame/GCPadNew.ini" "$user/Config/"
     local cmd=("$dolphin/bin/dolphin-emu" "--user=$user" --batch "--exec=$disc/sys/main.dol")

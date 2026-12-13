@@ -8,17 +8,16 @@ are the ones being checked.
 
 - An ac-decomp checkout with the mod loader and `--starters`, such as
   [this fork](https://github.com/krscott/ac-decomp), with your US disc image
-  in `orig/GAFE01_00` and its assets extracted (`just run --decomp PATH`
-  does that). PAL builds leave mods out.
+  in `orig/GAFE01_00`. PAL builds leave mods out.
 - Nix on x86_64 Linux, which the decomp's dev shell needs. The recipes take
   Dolphin from this flake's nixpkgs.
 
 ## Steps
 
 1. `just ingame-decomp [DECOMP]` clones DECOMP (default `$MINT_AC_DECOMP`)
-   to `target/ingame/decomp`, replacing any earlier copy, links its
-   `orig/GAFE01_00` in, and extracts its assets. The copy is of the
-   checkout's HEAD; uncommitted changes are left out.
+   to `target/ingame/decomp`, replacing any earlier copy, links its disc
+   image in, and extracts its assets. The copy is of the checkout's HEAD;
+   uncommitted changes are left out.
 2. Open that copy in mint-rabbit (`--decomp target/ingame/decomp`) and
    export there: Export mod, Replace texture set, or Replace model.
 3. `just ingame [STARTER...]` builds the copy as non-matching, puts the build
@@ -32,7 +31,8 @@ are the ones being checked.
 
 Dolphin keeps its settings, memory card, and save states in
 `target/ingame/user`. Each start overwrites its `Dolphin.ini` and
-`GCPadNew.ini` from [`scripts/ingame`](../scripts/ingame).
+`GCPadNew.ini` from [`scripts/ingame`](../scripts/ingame). Close Dolphin
+before building again; the build refuses while it runs.
 
 ## Controls
 
