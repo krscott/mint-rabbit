@@ -2,7 +2,7 @@
 # Builds a scratch copy of an ac-decomp checkout and plays it in Dolphin.
 # See docs/in-game-testing.md.
 set -euo pipefail
-shopt -s failglob extglob
+shopt -s failglob extglob nocaseglob
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 root="$repo/target/ingame"
@@ -19,7 +19,8 @@ Usage: $0 decomp [DECOMP]
        $0 play
 
 decomp  Clone DECOMP (default: \$MINT_AC_DECOMP) to target/ingame/decomp,
-        replacing any earlier copy, with its extracted orig/$version linked in.
+        replacing any earlier copy, with its extracted orig/$version linked in
+        and its assets extracted.
 build   Build that copy as non-matching, with --starters STARTER,... when
         given, and put the build on a copy of the disc in target/ingame/disc.
 play    Start Dolphin on that disc, with its user folder in target/ingame/user.
@@ -37,6 +38,16 @@ fatal_usage() {
 fatal() {
     printf '%s\n' "$*" >&2
     exit 1
+}
+
+# Replace directory $2 with $1. An interruption leaves $2 or $2.old whole.
+replace_dir() {
+    rm -rf -- "$2.old"
+    if [[ -e $2 ]]; then
+        mv -T -- "$2" "$2.old"
+    fi
+    mv -T -- "$1" "$2"
+    rm -rf -- "$2.old"
 }
 
 print_command() {
@@ -64,16 +75,14 @@ cmd_decomp() {
     rm -rf -- "$new"
     mkdir -p -- "$root"
     git clone --quiet -- "$src" "$new"
-    rm -rf -- "$new/orig/$version"
-    ln -s -- "$src/orig/$version" "$new/orig/$version"
+    ln -s -- "$src/orig/$version"/* "$new/orig/$version/"
     # The app reads the assets that pre-compile extracts.
     (
         cd -- "$new"
         set -x
         nix develop --command bash -c 'just configure "$@" && ninja pre-compile' bash --version "$version" --non-matching
     )
-    rm -rf -- "$decomp"
-    mv -T -- "$new" "$decomp"
+    replace_dir "$new" "$decomp"
     printf 'Open %s in mint-rabbit (--decomp or File > Open decomp...) and export there.\n' "$decomp"
 }
 
@@ -95,9 +104,9 @@ cmd_build() {
     nix build --out-link "$dolphin" --inputs-from "$repo" nixpkgs#dolphin-emu
     local images
     shopt -u failglob
-    shopt -s nullglob nocaseglob
+    shopt -s nullglob
     images=("$decomp/orig/$version"/*.@(iso|gcm|ciso|gcz|rvz|wia|wbfs))
-    shopt -u nullglob nocaseglob
+    shopt -u nullglob
     shopt -s failglob
     ((${#images[@]} == 1)) || fatal "expected one disc image in $decomp/orig/$version, found ${#images[@]}"
     # Make the disc beside the old one, which it replaces only once complete.
@@ -106,14 +115,13 @@ cmd_build() {
     "$dolphin/bin/dolphin-tool" extract --quiet --input "${images[0]}" --output "$new"
     cp -- "$decomp/build/$version/static.dol" "$new/sys/main.dol"
     cp -- "$decomp/build/$version/foresta/foresta.rel.szs" "$new/files/foresta.rel.szs"
-    rm -rf -- "$disc"
-    mv -T -- "$new" "$disc"
+    replace_dir "$new" "$disc"
     printf 'Built %s\n' "$disc"
 }
 
 cmd_play() {
     (($# == 0)) || fatal_usage "play takes no arguments"
-    [[ -f $disc/sys/main.dol && -x $dolphin/bin/dolphin-emu ]] || fatal "no disc; run: $0 build [STARTER...]"
+    [[ -f $disc/sys/main.dol && -x $dolphin/bin/dolphin-emu ]] || fatal "no disc or Dolphin link; run: $0 build [STARTER...]"
     mkdir -p -- "$user/Config"
     cp -- "$repo/scripts/ingame/Dolphin.ini" "$repo/scripts/ingame/GCPadNew.ini" "$user/Config/"
     local cmd=("$dolphin/bin/dolphin-emu" "--user=$user" --batch "--exec=$disc/sys/main.dol")

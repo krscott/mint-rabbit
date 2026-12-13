@@ -64,13 +64,13 @@ belongs to one build; after a rebuild, start again from the memory card.
 ## Reading memory
 
 A save state holds the game's memory, which shows what the screen can't,
-such as which villagers live in the town. In Dolphin 2606, its LZ4 block (Python's
-`lz4.block`) follows a header: the length `n` of Dolphin's version string is
-a little-endian u32 at 0x1c, the string starts at 0x20, the uncompressed
-size is a u64 at `0x28 + n`, the block's length an i32 at `0x30 + n`, and
-the block starts at `0x34 + n`. Memory from 0x80000000 starts in the
-decompressed data where the disc header is: `GAFE01`, followed at 0x1c by
-`c2339f3d`.
+such as which villagers live in the town. In Dolphin 2606, its LZ4 block
+(Python's `lz4.block`) follows a header: the length `n` of Dolphin's version
+string is a little-endian u32 at 0x1c, the string starts at 0x20, the
+uncompressed size is a u64 at `0x28 + n`, the block's length an i32 at
+`0x30 + n`, and the block starts at `0x34 + n`. Memory from 0x80000000
+starts in the decompressed data where the disc header is: `GAFE01`,
+followed at 0x1c by `c2339f3d`.
 
 - A town's villagers are 15 records of 0x988 bytes, each starting with the
   villager's big-endian ID, with its catchphrase at 0x89d. Search for a
@@ -94,9 +94,10 @@ framewisp game key --hold 1 z+Right         # run right
 framewisp game screenshot shot.png
 ```
 
-Build first: `run` gives the app a disposable `HOME`. Dolphin then draws
-with framewisp's software Vulkan, which is fast enough to play. `run` stays
-in the foreground for the whole session, so give it a long timeout.
+Build outside `run`: it gives the app a disposable `HOME`, where Nix has
+none of your caches or settings. Dolphin then draws with framewisp's
+software Vulkan, which is fast enough to play. `run` stays in the
+foreground for the whole session, so give it a long timeout.
 
 framewisp's `Shift+F1` also reaches Dolphin as a plain F1, which loads slot
 1 before saving over it. Delete the slot's file in
