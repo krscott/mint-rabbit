@@ -183,6 +183,9 @@ pub struct Ghost {
 /// One frame's draw request.
 pub struct ModelCallback {
     pub scene: Arc<SceneData>,
+    /// The scene's vertices posed at an animation frame, to draw in place
+    /// of its own.
+    pub animated: Option<Arc<Vec<scene::GpuVertex>>>,
     pub view_proj: Mat4,
     pub linear_filter: bool,
     pub ghost: Option<Ghost>,
@@ -215,6 +218,9 @@ struct GpuScene {
     generation: u64,
     linear_filter: bool,
     vertices: wgpu::Buffer,
+    /// Whether `vertices` holds an animation frame's rather than the
+    /// scene's own.
+    animated: bool,
     materials: Vec<GpuMaterial>,
     /// Runs of one material, in drawing order.
     batches: Vec<scene::Batch>,
@@ -389,6 +395,22 @@ impl Renderer {
         if stale {
             self.upload(device, queue, &frame.scene, frame.linear_filter);
         }
+        if let Some(gpu) = &mut self.scene {
+            // Animated vertices are the scene's own, moved, so they fit its
+            // buffer; the scene's go back once the animation stops.
+            match &frame.animated {
+                Some(v) if v.len() == frame.scene.mesh.vertices.len() => {
+                    queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(v));
+                    gpu.animated = true;
+                }
+                _ if gpu.animated => {
+                    let v = &frame.scene.mesh.vertices;
+                    queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(v));
+                    gpu.animated = false;
+                }
+                _ => {}
+            }
+        }
         let light = glam::Vec3::new(0.4, 0.8, 0.6).normalize();
         let (ghost, ghost_box) = frame.ghost.map_or(([0.0, 0.0, 0.0, -1.0], [0.0; 4]), |g| {
             (
@@ -428,7 +450,7 @@ impl Renderer {
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("model vertices"),
             contents: bytemuck::cast_slice(&data.mesh.vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let filter = if linear_filter {
             wgpu::FilterMode::Linear
@@ -516,6 +538,7 @@ impl Renderer {
             generation: data.generation,
             linear_filter,
             vertices,
+            animated: false,
             materials,
             batches: data.mesh.batches.clone(),
         });
@@ -625,6 +648,7 @@ impl Offscreen {
             scene,
             view_proj,
             linear_filter: true,
+            animated: None,
             ghost: None,
         };
         // Each call may draw a different scene, whatever its generation.

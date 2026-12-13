@@ -1,7 +1,14 @@
 //! Evaluates the shared `cKF` keyframe animations, matching
 //! `cKF_SkeletonInfo_R_play` and `cKF_KeyCalc` in the decomp.
 
+use glam::{EulerRot, Quat, Vec3};
+use mint_core::{Animation, Frame, NodeId, NonEmpty, Pose};
+
 use crate::c::CFile;
+
+/// Animation frames the game shows per second (`cKF_FRAMERATE`): it ticks
+/// 60 times a second and villager animations advance half a frame a tick.
+const RATE: f32 = 30.0;
 
 const ROT_X: u8 = 1 << 2;
 const TRANS_X: u8 = 1 << 5;
@@ -24,6 +31,8 @@ fn s16(v: i64) -> Option<i64> {
 }
 
 struct Tables {
+    /// How many frames the animation has, numbered from 1.
+    frames: u16,
     flags: Vec<i64>,
     data: Vec<i64>,
     keys: Vec<i64>,
@@ -50,6 +59,10 @@ fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
             .and_then(|e| e.as_expr())
             .and_then(|e| e.as_ident())
             .ok_or_else(|| malformed("table reference is not a name"))?;
+        // An animation with nothing keyed has no key or data table.
+        if sym == "NULL" && matches!(i, 1 | 2) {
+            return Ok(Vec::new());
+        }
         file.get(sym)
             .and_then(|d| d.init.as_ints())
             .and_then(|v| {
@@ -68,7 +81,15 @@ fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
                 ))
             })
     };
+    let frames = header
+        .get(5)
+        .and_then(|e| e.as_expr())
+        .and_then(crate::c::Expr::as_int)
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|&n| n > 0)
+        .ok_or_else(|| malformed("frame count is not a positive number"))?;
     Ok(Tables {
+        frames,
         flags: table(0)?,
         data: table(1)?,
         keys: table(2)?,
@@ -76,16 +97,58 @@ fn tables(file: &CFile, name: &str) -> Result<Tables, AnimError> {
     })
 }
 
-/// Samples animation `name` from `file` at `frame` for a skeleton of
-/// `joints` joints, returning each joint's (x, y, z) rotation in degrees,
-/// applied in Z, Y, X order.
-pub fn sample(
-    file: &CFile,
-    name: &str,
-    joints: usize,
-    frame: f32,
-) -> Result<Vec<[f32; 3]>, AnimError> {
+/// An animation's values at one frame.
+#[derive(Debug, PartialEq)]
+pub struct Sample {
+    /// The root joint's translation.
+    pub root: [f32; 3],
+    /// Each joint's (x, y, z) rotation in degrees, applied in Z, Y, X order.
+    pub rotations: Vec<[f32; 3]>,
+}
+
+impl Sample {
+    /// The rotations as a pose of the joints, which are nodes by index.
+    pub fn pose(&self) -> Pose {
+        let mut pose = Pose::default();
+        for (i, [x, y, z]) in self.rotations.iter().enumerate() {
+            pose.set_rotation(
+                NodeId(i as u32),
+                Quat::from_euler(
+                    EulerRot::ZYX,
+                    z.to_radians(),
+                    y.to_radians(),
+                    x.to_radians(),
+                ),
+            );
+        }
+        pose
+    }
+}
+
+/// Every frame of animation `name` from `file` for a skeleton of `joints`
+/// joints, whose nodes are the joints by index.
+pub fn animation(file: &CFile, name: &str, joints: usize) -> Result<Animation, AnimError> {
     let t = tables(file, name)?;
+    let frames = (1..=t.frames)
+        .map(|f| {
+            let s = sample_tables(&t, name, joints, f32::from(f))?;
+            Ok(Frame {
+                pose: s.pose(),
+                root: Vec3::from(s.root),
+            })
+        })
+        .collect::<Result<Vec<_>, AnimError>>()?;
+    let frames = NonEmpty::from_vec(frames).expect("the frame count is positive");
+    Ok(Animation::new(name.to_owned(), frames, RATE))
+}
+
+/// Samples animation `name` from `file` at `frame` for a skeleton of
+/// `joints` joints.
+pub fn sample(file: &CFile, name: &str, joints: usize, frame: f32) -> Result<Sample, AnimError> {
+    sample_tables(&tables(file, name)?, name, joints, frame)
+}
+
+fn sample_tables(t: &Tables, name: &str, joints: usize, frame: f32) -> Result<Sample, AnimError> {
     let malformed = |problem: String| AnimError::Malformed {
         name: name.to_owned(),
         problem,
@@ -118,9 +181,10 @@ pub fn sample(
         }
     };
 
-    // The root translation comes first; display poses only use rotations.
-    for axis in 0..3 {
-        value(t.flags[0] as u8 & (TRANS_X >> axis) != 0)?;
+    // The root translation comes first.
+    let mut translation = [0.0; 3];
+    for (axis, out) in translation.iter_mut().enumerate() {
+        *out = value(t.flags[0] as u8 & (TRANS_X >> axis) != 0)?;
     }
     let mut rotations = Vec::with_capacity(joints);
     for &flags in &t.flags[..joints] {
@@ -131,7 +195,10 @@ pub fn sample(
         }
         rotations.push(rot);
     }
-    Ok(rotations)
+    Ok(Sample {
+        root: translation,
+        rotations,
+    })
 }
 
 /// `cKF_KeyCalc`: Hermite interpolation over `(frame, value, tangent)` keys.
@@ -194,9 +261,10 @@ mod tests {
         let f = sample(&file, "anim", 2, 1.0).unwrap();
         let close = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
         assert!(
-            close(&f.concat(), &[90.0, 0.0, 45.0, 0.0, 0.0, 180.0]),
+            close(&f.rotations.concat(), &[90.0, 0.0, 45.0, 0.0, 0.0, 180.0]),
             "{f:?}"
         );
+        assert!(close(&f.root, &[5.0, 1000.0, 7.0]), "{f:?}");
     }
 
     #[test]
@@ -210,8 +278,25 @@ mod tests {
              aNPC_Animation_c anim = { { flags, data, keys, fixed, -1, 1 } };",
         )
         .unwrap();
-        let rotations = sample(&file, "anim", 1, 1.0).unwrap();
+        let rotations = sample(&file, "anim", 1, 1.0).unwrap().rotations;
         assert!((rotations[0][0] + 17.5).abs() < 1e-4, "{rotations:?}");
+    }
+
+    #[test]
+    fn an_animation_holds_every_frame() {
+        // Root Y keyed from 1000 at frame 1 to 1050 at frame 3.
+        let file = CFile::parse_str(
+            Path::new("a.c"),
+            "u8 flags[] = { 16 };
+             s16 keys[] = { 2 };
+             s16 fixed[] = { 0, 0, 0, 0, 0 };
+             s16 data[] = { 1, 1000, 0, 3, 1050, 0 };
+             aNPC_Animation_c anim = { { flags, data, keys, fixed, -1, 3 } };",
+        )
+        .unwrap();
+        let a = animation(&file, "anim", 1).unwrap();
+        let ys: Vec<f32> = a.frames().iter().map(|f| f.root.y).collect();
+        assert_eq!(ys, [1000.0, 1025.0, 1050.0]);
     }
 
     #[test]

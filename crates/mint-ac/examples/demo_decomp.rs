@@ -403,6 +403,35 @@ fn main() {
             fixed.join(", ")
         ),
     );
+    // An animation to play: over 16 frames the body bobs (root Y), the
+    // chest sways (joint 13, Z), and the head shakes (joint 24, Y). Keyed
+    // channels take their keys from `data` in order; the rest are fixed.
+    let keyed = |a: i32, b: i32| format!("1, {a}, 0, 9, {b}, 0, 17, {a}, 0");
+    let mut fixed: Vec<i32> = vec![0, 0];
+    for j in 0..26 {
+        fixed.extend(match j {
+            13 => vec![0, 0],
+            24 => vec![0, 80],
+            _ => vec![0, 0, 0],
+        });
+    }
+    let fixed: Vec<String> = fixed.iter().map(ToString::to_string).collect();
+    let mut flags = ["0"; 26];
+    (flags[0], flags[13], flags[24]) = ("16", "1", "2");
+    save(
+        "src/data/npc/npc_1_walk1.c",
+        &format!(
+            "u8 flags[] = {{ {} }};\ns16 keys[] = {{ 3, 3, 3 }};\n\
+             s16 data[] = {{ {}, {}, {} }};\n\
+             s16 fixed[] = {{ {} }};\n\
+             aNPC_Animation_c cKF_ba_r_npc_1_walk1 = {{ {{ flags, data, keys, fixed, -1, 16 }} }};\n",
+            flags.join(", "),
+            keyed(300, 330),
+            keyed(-80, 80),
+            keyed(-250, 250),
+            fixed.join(", ")
+        ),
+    );
     std::fs::create_dir_all(root.join("build/GAFE01_00/include/assets/npc")).unwrap();
     println!("wrote demo decomp to {}", root.display());
 }

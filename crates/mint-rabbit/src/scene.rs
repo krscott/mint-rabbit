@@ -2,9 +2,10 @@
 //! order, batched in runs of one material, and textures resolved to the
 //! colors the target shows.
 
-use glam::{Mat3, UVec2, Vec2, Vec3};
+use glam::{Mat3, Mat4, UVec2, Vec2, Vec3};
 use mint_core::{
-    Layer, MaterialId, PaletteIndex, Project, Rgba8, Texture, TextureContent, TextureId,
+    Frame, Layer, MaterialId, Model, PaletteIndex, Project, Rgba8, Texture, TextureContent,
+    TextureId,
 };
 
 /// Converts a palette color to what the export target displays.
@@ -115,7 +116,34 @@ pub struct PosedMesh {
 /// Poses every mesh and batches its triangles in drawing order.
 pub fn posed_mesh(project: &Project) -> PosedMesh {
     let model = project.model();
-    let world = model.world_matrices(project.pose());
+    let (vertices, batches) = pose(model, &model.world_matrices(project.pose()));
+    // An empty model frames the origin.
+    let bounds = |pick: fn(Vec3, Vec3) -> Vec3| {
+        vertices
+            .iter()
+            .map(|v| Vec3::from(v.position))
+            .reduce(pick)
+            .unwrap_or(Vec3::ZERO)
+    };
+    let (bounds_min, bounds_max) = (bounds(Vec3::min), bounds(Vec3::max));
+    PosedMesh {
+        vertices,
+        batches,
+        bounds_min,
+        bounds_max,
+    }
+}
+
+/// The vertices of [`posed_mesh`], posed at `frame` of an animation
+/// instead.
+pub fn animated_vertices(project: &Project, frame: &Frame) -> Vec<GpuVertex> {
+    let model = project.model();
+    pose(model, &frame.world_matrices(model)).0
+}
+
+/// Every mesh of `model` with its nodes at `world`, in drawing order, and
+/// its batches.
+fn pose(model: &Model, world: &[Mat4]) -> (Vec<GpuVertex>, Vec<Batch>) {
     // Draw in the game's order, depth-first by node and then by triangle,
     // batching runs of one material: the first of two coincident triangles
     // is the one that shows.
@@ -146,21 +174,7 @@ pub fn posed_mesh(project: &Project) -> PosedMesh {
             }
         }
     }
-    // An empty model frames the origin.
-    let bounds = |pick: fn(Vec3, Vec3) -> Vec3| {
-        vertices
-            .iter()
-            .map(|v| Vec3::from(v.position))
-            .reduce(pick)
-            .unwrap_or(Vec3::ZERO)
-    };
-    let (bounds_min, bounds_max) = (bounds(Vec3::min), bounds(Vec3::max));
-    PosedMesh {
-        vertices,
-        batches,
-        bounds_min,
-        bounds_max,
-    }
+    (vertices, batches)
 }
 
 /// UV-space triangles that draw with `texture`, for the Texture View

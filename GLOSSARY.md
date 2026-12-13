@@ -37,6 +37,12 @@ such as the first frame of a game's idle animation; it is never exported to
 a target, though a model file is posed in it.
 _Avoid_: Rest pose, animation, frame
 
+**Animation**:
+A named sequence of poses over time, played in the Model View to preview how
+the model moves; like a pose, it is never exported, and it never changes the
+project's pose.
+_Avoid_: Motion, clip, keyframe table
+
 **Seam Vertex**:
 A mesh vertex that follows a node other than its mesh's node, so that meshes on
 neighboring nodes stay joined when posed.

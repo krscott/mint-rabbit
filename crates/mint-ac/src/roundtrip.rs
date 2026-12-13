@@ -1147,3 +1147,18 @@ fn every_built_villager_round_trips() {
     );
     assert!(ok > 0);
 }
+
+/// A decomp's animations list by file name, and each loads as the
+/// animation its file defines, whatever it is named.
+#[test]
+fn animations_list_and_load() {
+    let (dir, decomp) = synthetic_decomp(&synthetic_project().0);
+    let renamed = synthetic_pose().replace("cKF_ba_r_npc_1_wait1", "cKF_ba_r_npc_1_other1");
+    write_file(dir.path(), "src/data/npc/npc_1_other2.c", &renamed);
+    assert_eq!(decomp.animations().unwrap(), ["other2", "wait1"]);
+    let a = decomp.animation("other2").unwrap();
+    assert_eq!(a.name, "other2");
+    assert_eq!(a.frames().len(), 33);
+    // The root stands where the animation puts it.
+    assert_eq!(a.frames().first().root, glam::Vec3::new(0.0, 1000.0, 0.0));
+}
