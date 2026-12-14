@@ -10,8 +10,9 @@ use crate::c::{CFile, Init};
 /// villager animations advance half a frame a tick (30 frames a second,
 /// `cKF_FRAMERATE`).
 const RATE: f32 = 60.0;
-/// Frames a villager animation advances each tick.
-const STEP: f32 = 0.5;
+/// Ticks a villager animation takes per frame: it advances half a frame a
+/// tick.
+const TICKS_PER_FRAME: u32 = 2;
 
 const ROT_X: u8 = 1 << 2;
 const TRANS_X: u8 = 1 << 5;
@@ -161,7 +162,7 @@ impl Sample {
 pub fn animation(file: &CFile, name: &str, joints: usize) -> Result<Animation, AnimError> {
     let t = tables(file, name)?;
     // Ticks from frame 1 to the last frame.
-    let span = (f32::from(t.frames - 1) / STEP) as u32;
+    let span = u32::from(t.frames - 1) * TICKS_PER_FRAME;
     // A looping animation wraps before its last frame, which repeats the
     // first.
     let ticks = if repeats(file, name)? && span > 0 {
@@ -171,7 +172,7 @@ pub fn animation(file: &CFile, name: &str, joints: usize) -> Result<Animation, A
     };
     let frames = ticks
         .map(|tick| {
-            let s = sample_tables(&t, name, joints, 1.0 + tick as f32 * STEP)?;
+            let s = sample_tables(&t, name, joints, 1.0 + tick as f32 / TICKS_PER_FRAME as f32)?;
             Ok(Frame {
                 pose: s.pose(),
                 root: Vec3::from(s.root),
@@ -263,7 +264,8 @@ fn key_value(data: &[i64], start: usize, n: usize, frame: f32) -> Option<i16> {
         return Some(a[1] as i16);
     }
     let t = (frame - a[0]) / span;
-    let tension = span / 30.0;
+    // As the game rounds it: 1/30 is inexact, so dividing can differ.
+    let tension = span * (1.0 / 30.0);
     let v = hermite(t, tension, a[1], b[1], a[2], b[2]);
     Some((v + 0.5) as i16)
 }
@@ -327,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn an_animation_holds_every_frame() {
+    fn an_animation_holds_a_pose_per_tick() {
         // Root Y keyed from 1000 at frame 1 to 1050 at frame 3.
         let file = CFile::parse_str(
             Path::new("a.c"),

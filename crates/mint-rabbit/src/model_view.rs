@@ -62,11 +62,16 @@ impl Playback {
     /// `animation`, playing from its start.
     #[must_use]
     pub fn new(animation: Animation) -> Self {
-        Self {
+        let mut playback = Self {
             animation,
             time: 0.0,
             playing: true,
-        }
+        };
+        // Halfway into the first frame, so a display refreshing at the
+        // animation's rate shows each frame once rather than meeting their
+        // boundaries.
+        playback.seek(0);
+        playback
     }
 
     /// The index of the frame shown.

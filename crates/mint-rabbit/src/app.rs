@@ -1991,9 +1991,9 @@ impl App {
             .custom_parser(|s| s.split_whitespace().next()?.parse().ok());
         let response = ui
             .add(slider)
-            .on_hover_text("The frame shown. Drag to pick one.");
+            .on_hover_text("The pose shown, a game tick (half a frame) apart. Drag to pick one.");
         if response.changed() {
-            // Picking a frame holds it.
+            // Picking a pose holds it.
             p.playing = false;
             p.seek(frame - 1);
         }
