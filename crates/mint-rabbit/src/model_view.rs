@@ -2,7 +2,7 @@
 
 use eframe::egui::{Pos2, Rect, vec2};
 use glam::Vec2;
-use mint_core::TextureId;
+use mint_core::{Animation, TextureId};
 
 use crate::camera::Orbit;
 use crate::surface::{Hit, Surface};
@@ -15,14 +15,87 @@ const STEPS: u32 = 12;
 /// so that it doesn't skip an island it crosses within a frame.
 const STEP: f32 = 4.0;
 
-/// What dragging with the primary button does in the Model View.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What dragging with the primary button does in the Model View, and what
+/// pose the model is shown in.
+#[derive(Debug)]
 pub enum Mode {
-    /// It turns the camera around the model.
-    #[default]
-    Orbit,
-    /// The picked tool draws on the model.
+    /// It turns the camera around the model, which shows the project's
+    /// pose or plays an animation.
+    Orbit(Option<Playback>),
+    /// The picked tool draws on the model, which shows the project's pose
+    /// so painting meets a model that holds still.
     Paint,
+}
+
+impl Default for Mode {
+    fn default() -> Self {
+        Self::Orbit(None)
+    }
+}
+
+impl Mode {
+    #[must_use]
+    pub fn is_paint(&self) -> bool {
+        matches!(self, Self::Paint)
+    }
+
+    /// The animation shown, if any.
+    #[must_use]
+    pub fn playback(&self) -> Option<&Playback> {
+        match self {
+            Self::Orbit(p) => p.as_ref(),
+            Self::Paint => None,
+        }
+    }
+}
+
+/// An animation shown in the Model View, looping.
+#[derive(Debug)]
+pub struct Playback {
+    pub animation: Animation,
+    /// Seconds since the animation's start.
+    time: f64,
+    pub playing: bool,
+}
+
+impl Playback {
+    /// `animation`, playing from its start.
+    #[must_use]
+    pub fn new(animation: Animation) -> Self {
+        let mut playback = Self {
+            animation,
+            time: 0.0,
+            playing: true,
+        };
+        // Halfway into the first frame, so a display refreshing at the
+        // animation's rate shows each frame once rather than meeting their
+        // boundaries.
+        playback.seek(0);
+        playback
+    }
+
+    /// The index of the frame shown.
+    #[must_use]
+    pub fn frame(&self) -> usize {
+        self.animation.frame_at(self.time)
+    }
+
+    /// Shows frame `index`.
+    pub fn seek(&mut self, index: usize) {
+        // Halfway through the frame's time, so rounding can't show its
+        // neighbor.
+        self.time = (index as f64 + 0.5) / f64::from(self.animation.rate());
+    }
+
+    /// Moves on by `seconds` if playing, and returns whether it did.
+    pub fn advance(&mut self, seconds: f64) -> bool {
+        if self.playing {
+            // Kept within one loop, so time keeps its precision.
+            let length = self.animation.frames().len() as f64 / f64::from(self.animation.rate());
+            self.time = (self.time + seconds).rem_euclid(length);
+        }
+        self.playing
+    }
 }
 
 pub struct ModelView {

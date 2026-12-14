@@ -183,7 +183,8 @@ fn synthetic_pose() -> String {
          s16 keys[] = {{ 0 }};
          s16 data[] = {{ 0 }};
          s16 fixed[] = {{ {} }};
-         aNPC_Animation_c cKF_ba_r_npc_1_wait1 = {{ {{ flags, data, keys, fixed, -1, 33 }} }};",
+         aNPC_Animation_c cKF_ba_r_npc_1_wait1 = {{ {{ flags, data, keys, fixed, -1, 33 }}, \
+             1.0f, 33.0f, cKF_FRAMECONTROL_REPEAT }};",
         ["0"; 26].join(", "),
         fixed.join(", ")
     )
@@ -1146,4 +1147,21 @@ fn every_built_villager_round_trips() {
         unexpected.join("\n")
     );
     assert!(ok > 0);
+}
+
+/// A decomp's animations list by file name, and each loads as the
+/// animation its file defines, whatever it is named.
+#[test]
+fn animations_list_and_load() {
+    let (dir, decomp) = synthetic_decomp(&synthetic_project().0);
+    let renamed = synthetic_pose().replace("cKF_ba_r_npc_1_wait1", "cKF_ba_r_npc_1_other1");
+    write_file(dir.path(), "src/data/npc/npc_1_other2.c", &renamed);
+    assert_eq!(decomp.animations().unwrap(), ["other2", "wait1"]);
+    let a = decomp.animation("other2").unwrap();
+    assert_eq!(a.name, "other2");
+    // Looping, a tick (half a frame) apart, so its last frame, which
+    // repeats the first, isn't shown.
+    assert_eq!(a.frames().len(), 64);
+    // The root stands where the animation puts it.
+    assert_eq!(a.frames().first().root, glam::Vec3::new(0.0, 1000.0, 0.0));
 }

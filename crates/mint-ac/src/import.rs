@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use glam::{EulerRot, Quat, UVec2, Vec2, Vec3};
+use glam::{UVec2, Vec2, Vec3};
 use mint_core::{
-    Corner, ExportTarget, IndexedImage, Material, MaterialId, Mesh, Model, NodeId, Palette, Pose,
-    Project, Rgba8, RgbaImage, Slot, Texture, TextureId, Transform, Triangle, Variant, Vertex,
+    Animation, Corner, ExportTarget, IndexedImage, Material, MaterialId, Mesh, Model, NodeId,
+    Palette, Project, Rgba8, RgbaImage, Slot, Texture, TextureId, Transform, Triangle, Variant,
+    Vertex,
 };
 
 use crate::anim;
@@ -23,6 +24,11 @@ use crate::{
 /// The animation whose first frame poses imported models.
 const POSE_ANIMATION: &str = "cKF_ba_r_npc_1_wait1";
 pub(crate) const POSE_FILE: &str = "src/data/npc/npc_1_wait1.c";
+/// Where the villager animations are, one per file: `npc_1_<name>.c`
+/// defines one named `cKF_ba_r_*`, mostly `cKF_ba_r_npc_1_<name>`.
+const ANIMATION_DIR: &str = "src/data/npc";
+const ANIMATION_PREFIX: &str = "npc_1_";
+const ANIMATION_SYMBOL_PREFIX: &str = "cKF_ba_r_";
 pub(crate) const DRAW_DATA_FILE: &str = "src/data/npc/npc_draw_data.c";
 pub(crate) const DRAW_DATA_TABLE: &str = "npc_draw_data_tbl";
 /// How each villager joins a town, in villager table order.
@@ -82,6 +88,8 @@ pub enum ImportError {
     NotBuilt(PathBuf, String),
     #[error(transparent)]
     C(#[from] CError),
+    #[error("{0}: {1}")]
+    Io(PathBuf, std::io::Error),
     #[error("{file}: {problem}")]
     Malformed { file: PathBuf, problem: String },
     #[error("{model}, joint {joint} ({dl}): {source}")]
@@ -291,6 +299,48 @@ impl Decomp {
     pub fn villagers(&self) -> Result<Vec<VillagerRef>, ImportError> {
         let file = self.read(DRAW_DATA_FILE)?;
         parse_villagers(&file)
+    }
+
+    /// The names of the villager animations, such as `wait1`, sorted.
+    pub fn animations(&self) -> Result<Vec<String>, ImportError> {
+        let dir = self.root.join(ANIMATION_DIR);
+        let entries = std::fs::read_dir(&dir).map_err(|e| ImportError::Io(dir.clone(), e))?;
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| ImportError::Io(dir.clone(), e))?;
+            let file = entry.file_name();
+            if let Some(name) = file
+                .to_str()
+                .and_then(|f| f.strip_prefix(ANIMATION_PREFIX))
+                .and_then(|f| f.strip_suffix(".c"))
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// Villager animation `name`, one of [`Self::animations`], for the
+    /// villager skeleton, whose joints are nodes by index.
+    pub fn animation(&self, name: &str) -> Result<Animation, ImportError> {
+        let rel = format!("{ANIMATION_DIR}/{ANIMATION_PREFIX}{name}.c");
+        let file = self.read(&rel)?;
+        // The animation the file defines, which a few name differently
+        // from the file.
+        let symbol = file
+            .decls
+            .iter()
+            .map(|d| d.name.as_str())
+            .find(|n| n.starts_with(ANIMATION_SYMBOL_PREFIX))
+            .ok_or_else(|| ImportError::Malformed {
+                file: self.root.join(&rel),
+                problem: format!("defines no {ANIMATION_SYMBOL_PREFIX}* animation"),
+            })?
+            .to_owned();
+        let mut animation = anim::animation(&file, &symbol, crate::VILLAGER_JOINT_CHILDREN.len())?;
+        name.clone_into(&mut animation.name);
+        Ok(animation)
     }
 
     /// The in-game names of the villagers, in villager table order, read
@@ -873,19 +923,7 @@ pub(crate) fn build_project(
     }
 
     // Display pose from the shared idle animation.
-    let rotations = anim::sample(pose_file, POSE_ANIMATION, joints.len(), 1.0)?;
-    let mut pose = Pose::default();
-    for (i, [x, y, z]) in rotations.iter().enumerate() {
-        pose.set_rotation(
-            NodeId(i as u32),
-            Quat::from_euler(
-                EulerRot::ZYX,
-                z.to_radians(),
-                y.to_radians(),
-                x.to_radians(),
-            ),
-        );
-    }
+    let pose = anim::sample(pose_file, POSE_ANIMATION, joints.len(), 1.0)?.pose();
 
     let mut target = ExportTarget::new(TARGET);
     target
@@ -1026,9 +1064,34 @@ mod tests {
         assert_eq!(grow.iter().filter(|g| *g == GROW_ISLANDER).count(), 18);
 
         let pose = CFile::read(&root.join(POSE_FILE), &[]).unwrap();
-        let rotations = anim::sample(&pose, POSE_ANIMATION, 26, 1.0).unwrap();
+        let rotations = anim::sample(&pose, POSE_ANIMATION, 26, 1.0)
+            .unwrap()
+            .rotations;
         assert_eq!(rotations.len(), 26);
         eprintln!("{rotations:?}");
+    }
+
+    #[test]
+    #[ignore = "needs an ac-decomp checkout in MINT_AC_DECOMP"]
+    fn every_animation_loads() {
+        let root = PathBuf::from(std::env::var("MINT_AC_DECOMP").expect("MINT_AC_DECOMP"));
+        // The sources alone, built or not.
+        let decomp = Decomp {
+            root,
+            version: "GAFE01_00".into(),
+        };
+        let names = decomp.animations().unwrap();
+        assert_eq!(names.len(), 244);
+        // Poses a tick (half a frame) apart: walk1 loops over 17 frames, the
+        // last repeating the first; happy1 plays its 11 once.
+        assert_eq!(decomp.animation("walk1").unwrap().frames().len(), 32);
+        assert_eq!(decomp.animation("happy1").unwrap().frames().len(), 21);
+        for name in &names {
+            let a = decomp
+                .animation(name)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(&a.name, name);
+        }
     }
 
     #[test]

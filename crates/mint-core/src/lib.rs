@@ -1,6 +1,7 @@
 //! Target-independent domain model for mint-rabbit. See `GLOSSARY.md` for
 //! the meaning of each term.
 
+mod animation;
 pub mod file;
 mod model;
 pub mod model_file;
@@ -12,6 +13,7 @@ pub mod shape;
 mod stamp;
 mod texture;
 
+pub use animation::{Animation, Frame};
 pub use model::{Corner, Mesh, Model, Node, NodeId, Transform, Triangle, Vertex};
 pub use modifier::{Axes, HalfPoint, Mirror, Modifier, ModifierKind, Radial, Turns};
 pub use non_empty::NonEmpty;

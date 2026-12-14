@@ -1,5 +1,6 @@
 //! mint-rabbit: a 3D model and vector texture painter.
 
+mod animations;
 mod app;
 mod camera;
 mod editor;

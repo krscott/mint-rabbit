@@ -16,10 +16,11 @@ use mint_core::{
     VariantRef,
 };
 
+use crate::animations::{AnimationPicker, Pick};
 use crate::camera::Orbit;
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
-use crate::model_view::{Mode, ModelView};
+use crate::model_view::{Mode, ModelView, Playback};
 use crate::panels::{self, Target};
 use crate::picker::{self, Gpu, Picker};
 use crate::previews::{Previews, thumbnail};
@@ -570,6 +571,7 @@ pub struct App {
     /// Counts scene rebuilds, so the renderer uploads each new one.
     generation: u64,
     model: ModelView,
+    animations: AnimationPicker,
     view: ViewOptions,
     /// Where the pointer over the Model View, in Paint mode, meets the
     /// model this frame, for the Texture View's Ghost Cursor.
@@ -623,6 +625,7 @@ impl App {
             doc: None,
             generation: 0,
             model: ModelView::new(Orbit::framing(Vec3::splat(-1.0), Vec3::ONE)),
+            animations: AnimationPicker::default(),
             view: ViewOptions {
                 linear_filter: true,
                 show_uv: true,
@@ -1454,8 +1457,9 @@ impl App {
         ui.separator();
         ui.weak("Texture View: scroll to zoom, middle-drag to pan,");
         ui.weak("middle double-click to fit.");
-        ui.weak("Model View: in Orbit mode, drag to turn; in Paint mode,");
-        ui.weak("draw with the tools and middle-drag to turn. Scroll to zoom.");
+        ui.weak("Model View: in Orbit mode, drag to turn and pick an");
+        ui.weak("animation to play; in Paint mode, draw with the tools and");
+        ui.weak("middle-drag to turn. Scroll to zoom.");
     }
 
     /// The last thing done or what went wrong, and at the right whether the
@@ -1851,7 +1855,7 @@ impl App {
             return;
         };
         doc.refresh_scene(&mut self.generation, self.view.linear_filter, dragging);
-        let paint = self.model.mode == Mode::Paint && self.dialog.is_none();
+        let paint = self.model.mode.is_paint() && self.dialog.is_none();
         // The middle button turns the camera in either mode.
         let orbit = response.dragged_by(egui::PointerButton::Middle)
             || (!paint && response.dragged_by(egui::PointerButton::Primary));
@@ -1896,11 +1900,16 @@ impl App {
             .and_then(|(texture, at)| {
                 ghost(self.tool, self.paint, self.placing.as_ref(), texture, at)
             });
+        let animated = self.model.mode.playback().map(|p| {
+            let frame = &p.animation.frames()[p.frame()];
+            Arc::new(scene::animated_vertices(project, frame))
+        });
         let aspect = rect.width() / rect.height().max(1.0);
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
             ModelCallback {
                 scene: doc.scene.clone(),
+                animated,
                 view_proj: self.model.camera.view_proj(aspect),
                 linear_filter: self.view.linear_filter,
                 ghost,
@@ -1908,31 +1917,86 @@ impl App {
         ));
     }
 
-    /// The Model View's mode buttons.
+    /// The Model View's mode buttons, and the animation it plays in Orbit
+    /// mode.
     fn mode_selector(&mut self, ui: &mut egui::Ui) {
+        // Playing moves the model on with time, not with input.
+        if let Mode::Orbit(Some(p)) = &mut self.model.mode
+            && p.advance(f64::from(ui.input(|i| i.stable_dt)))
+        {
+            ui.ctx().request_repaint();
+        }
         ui.horizontal_centered(|ui| {
-            let modes = [
-                (
-                    Mode::Orbit,
-                    Icon::Orbit,
-                    "Orbit",
-                    "Drag to turn the camera around the model.",
-                ),
-                (
-                    Mode::Paint,
-                    Icon::Paintbrush,
-                    "Paint",
-                    "Draw on the model with the picked tool.\nMiddle-drag to turn the camera.",
-                ),
-            ];
-            for (mode, icon, label, hover) in modes {
-                let text = (icons::text(icon, icons::SMALL), label);
-                let button = egui::Button::selectable(self.model.mode == mode, text);
-                if ui.add(button).on_hover_text(hover).clicked() {
-                    self.model.mode = mode;
-                }
+            let paint = self.model.mode.is_paint();
+            let orbit =
+                egui::Button::selectable(!paint, (icons::text(Icon::Orbit, icons::SMALL), "Orbit"));
+            let hover = "Drag to turn the camera around the model.";
+            if ui.add(orbit).on_hover_text(hover).clicked() && paint {
+                self.model.mode = Mode::default();
             }
+            let button = egui::Button::selectable(
+                paint,
+                (icons::text(Icon::Paintbrush, icons::SMALL), "Paint"),
+            );
+            let hover = "Draw on the model with the picked tool.\nMiddle-drag to turn the camera.";
+            if ui.add(button).on_hover_text(hover).clicked() {
+                // The model holds still for painting.
+                self.model.mode = Mode::Paint;
+            }
+            ui.separator();
+            self.animation_controls(ui);
         });
+    }
+
+    /// The animation picker and, with one playing, play/pause and the frame
+    /// shown.
+    fn animation_controls(&mut self, ui: &mut egui::Ui) {
+        let decomp = self.picker.as_ref().map(Picker::decomp);
+        let shown = self
+            .model
+            .mode
+            .playback()
+            .map(|p| p.animation.name.as_str());
+        match self.animations.show(ui, decomp, shown) {
+            // Paint already shows the pose.
+            Some(Pick::Pose) if self.model.mode.playback().is_some() => {
+                self.model.mode = Mode::default();
+            }
+            // Playing shows the Orbit mode's model, which moves.
+            Some(Pick::Animation(Ok(a))) => self.model.mode = Mode::Orbit(Some(Playback::new(a))),
+            Some(Pick::Animation(Err(e))) => self.fail(e),
+            Some(Pick::Pose) | None => {}
+        }
+        let Mode::Orbit(Some(p)) = &mut self.model.mode else {
+            return;
+        };
+        let (icon, hover) = if p.playing {
+            (Icon::Pause, "Pause")
+        } else {
+            (Icon::Play, "Play")
+        };
+        if ui
+            .button(icons::text(icon, icons::SMALL))
+            .on_hover_text(hover)
+            .clicked()
+        {
+            p.playing = !p.playing;
+        }
+        let frames = p.animation.frames().len();
+        let mut frame = p.frame() + 1;
+        // The slider takes the rest of the bar.
+        ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(40.0);
+        let slider = egui::Slider::new(&mut frame, 1..=frames)
+            .custom_formatter(|f, _| format!("{f:.0} of {frames}"))
+            .custom_parser(|s| s.split_whitespace().next()?.parse().ok());
+        let response = ui
+            .add(slider)
+            .on_hover_text("The pose shown, a game tick (half a frame) apart. Drag to pick one.");
+        if response.changed() {
+            // Picking a pose holds it.
+            p.playing = false;
+            p.seek(frame - 1);
+        }
     }
 
     /// Paint-mode input over the Model View, whose pointer is at `pointer`
